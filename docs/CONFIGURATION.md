@@ -52,7 +52,7 @@ config_declare plugin.limits.special.count uint --default 1
 
 具体键完整覆盖命名空间约束，否则按点分隔匹配最长前缀：`plugin.limits.workers` 为 uint，`plugin.limits.special.enabled` 为 bool。命名空间不包含前缀自身，不继承父级条件或校验。
 
-命名空间支持 `--choices`、`--when`、`--validate`、`--description` 和 `--in`，只约束实际出现的成员。`config_is_declared` 同时识别具体键和命名空间，`config_validate <前缀>` 接受尚无成员的已声明命名空间。`env.*` 的环境输出与 `nvapi.drs.*` 的聚合仍由所属模块负责。
+命名空间支持 `--choices`、`--when`、`--validate`、`--description` 和 `--in`，只约束实际出现的成员。`config_is_declared` 同时识别具体键和命名空间，`config_validate <前缀>` 接受尚无成员的已声明命名空间。`env.*` 的环境输出与 `dxvk.nvapi.drs.*` 的聚合仍由所属模块负责。
 
 ## 加载与操作检查
 

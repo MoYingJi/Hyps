@@ -119,6 +119,8 @@ local pid="$!"
 
 功能可在 `load_config` 中调用 `dxvk_config_add_option <键> <值> [来源]`。已导出的 `DXVK_CONFIG` 和显式 `env.DXVK_CONFIG` 按整串覆盖，用户的 `dxvk.config.*` 按同名键覆盖功能登记。功能登记汇总到 `DXVK_CONFIG`，DXVK 读取时以内联同名键覆盖配置文件中的值。配置文件仍由 `dxvk.config.file` 或 `DXVK_CONFIG_FILE` 选择。
 
+`env.VK_INSTANCE_LAYERS` 接受冒号分隔的字符串或数组。Hyps 按环境优先级选定基础列表。功能可在 `load_config` 中调用 `vulkan_layer_add <层名>`，Hyps 会按登记顺序追加列表中尚未存在的层名。
+
 runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按最终优先级统一，同级冲突或最终为空时报错。预设的兜底 ID 应写 `game.umu_id = "umu-default"`，以供游戏覆盖；`env.UMU_ID` 表达优先级更高的环境覆盖。`LD_PRELOAD` 由 Launch Plan 独占管理。
 
 构建配置由 `config/build.sh` 独立处理，在 `load_config` 通过 `build_read_args` 按以下优先级生成参数数组：

@@ -141,3 +141,34 @@ env_bind dxvk.config.file DXVK_CONFIG_FILE --encode wine_unix_path
 
 environment_register_finalizer dxvk_config_finalize
 register_hook load_config _dxvk_env_load_config
+
+env_declare VK_INSTANCE_LAYERS 'string|array' --encode colon_list --description "显式启用的 Vulkan 层，按加载顺序列出"
+
+declare -ga _VULKAN_LAYERS=()
+
+# 功能在 load_config 阶段登记自己需要的层
+vulkan_layer_add() {
+    [[ $# -eq 1 && -n "$1" && "$1" != *:* && "$1" != *[[:space:]]* ]] ||
+        die 1 environment "vulkan_layer_add 需要一个非空的 Vulkan 层名，层名不能包含冒号或空白"
+    _VULKAN_LAYERS+=("$1")
+}
+
+_vulkan_layers_finalize() {
+    local base="${ENV_OUTPUT[VK_INSTANCE_LAYERS]-}" layer delimited
+    local layer_list="$base"
+    for layer in "${_VULKAN_LAYERS[@]}"; do
+        delimited=":$layer_list:"
+        # 匹配完整层名，字符串比较不受 nocasematch 影响
+        [ "${delimited#*":$layer:"}" = "$delimited" ] || continue
+        layer_list+="${layer_list:+:}$layer"
+    done
+    [[ "$layer_list" != "$base" ]] || return 0
+
+    local source="${ENV_SOURCE[VK_INSTANCE_LAYERS]-}"
+    ENV_OUTPUT[VK_INSTANCE_LAYERS]="$layer_list"
+    ENV_SOURCE[VK_INSTANCE_LAYERS]="${source:+$source、}功能登记的 Vulkan 层"
+    ENV_PRIORITY[VK_INSTANCE_LAYERS]="${ENV_PRIORITY[VK_INSTANCE_LAYERS]:-20}"
+    ENV_CHECK[VK_INSTANCE_LAYERS]=""
+}
+
+environment_register_finalizer _vulkan_layers_finalize

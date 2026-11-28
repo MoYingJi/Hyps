@@ -69,22 +69,70 @@ _dxvk_config_option_line() {
     fi
 }
 
-# 功能在 load_config 登记选项，同键的用户配置优先
-dxvk_config_add_option() {
-    [[ $# -ge 2 && $# -le 3 ]] ||
-        die 1 dxvk-config "dxvk_config_add_option 用法为 <选项键> <值> [来源]"
-    local option="$1" value="$2" origin="${3:-${FUNCNAME[1]:-运行时功能}}" line
-    _dxvk_config_option_line "$option" "$value" line
+_dxvk_config_has_user_option() {
+    [[ "$1" != file ]] && config_has "dxvk.config.$1"
+}
 
-    if [[ -n "${_DXVK_OPTION_LINES[$option]+exists}" ]]; then
+_dxvk_config_has_input_override() {
+    if [[ "$_ENV_INPUT_READY" == true ]]; then
+        [[ -n "${ENV_INPUT[DXVK_CONFIG]+exists}" ]]
+    else
+        [[ -v DXVK_CONFIG && "${DXVK_CONFIG@a}" == *x* && "${DXVK_CONFIG@a}" != *[aA]* ]]
+    fi
+}
+
+# 基于当前输入环境和配置判断覆盖来源
+_dxvk_config_registration_result() {
+    local -n _dxvk_result_out="$2" || return 1
+    local _dxvk_result_attributes
+    _dxvk_result_attributes="$(declare -p -- "${!_dxvk_result_out}" 2>/dev/null)" ||
+        die 1 dxvk-config "结果变量 '$2' 需要是已声明的关联数组"
+    _dxvk_result_attributes="${_dxvk_result_attributes#declare -}"
+    _dxvk_result_attributes="${_dxvk_result_attributes%% *}"
+    [[ "$_dxvk_result_attributes" == *A* && "$_dxvk_result_attributes" != *r* ]] ||
+        die 1 dxvk-config "结果变量 '$2' 需要是可写的关联数组"
+
+    _dxvk_result_out=()
+    _dxvk_result_out["status"]=registered
+    if _dxvk_config_has_input_override; then
+        _dxvk_result_out["status"]=shadowed
+        _dxvk_result_out["key"]=DXVK_CONFIG
+        _dxvk_result_out["source"]="输入环境 DXVK_CONFIG"
+        return 0
+    fi
+
+    local _dxvk_result_key=env.DXVK_CONFIG _dxvk_result_source _dxvk_result_value
+    if ! config_has "$_dxvk_result_key"; then
+        _dxvk_config_has_user_option "$1" || return 0
+        _dxvk_result_key="dxvk.config.$1"
+        config_read "$_dxvk_result_key" _dxvk_result_value || return $?
+        _dxvk_result_out["value"]="$_dxvk_result_value"
+    fi
+    config_source "$_dxvk_result_key" _dxvk_result_source || return $?
+    _dxvk_result_out["status"]=shadowed
+    _dxvk_result_out["key"]="$_dxvk_result_key"
+    _dxvk_result_out["source"]="$_dxvk_result_source"
+}
+
+# 功能在 load_config 登记选项，最终收集时重新检查覆盖与冲突
+dxvk_config_add_option() {
+    [[ $# -ge 2 && $# -le 4 ]] ||
+        die 1 dxvk-config "dxvk_config_add_option 用法为 <选项键> <值> [来源 [结果变量]]"
+    local _dxvk_add_option="$1" _dxvk_add_origin="${3:-${FUNCNAME[1]:-运行时功能}}" _dxvk_add_line
+    _dxvk_config_option_line "$_dxvk_add_option" "$2" _dxvk_add_line
+    if [[ $# -eq 4 ]]; then
+        _dxvk_config_registration_result "$_dxvk_add_option" "$4" || return $?
+    fi
+
+    if [[ -n "${_DXVK_OPTION_LINES[$_dxvk_add_option]+exists}" ]]; then
         # 解析时只检查实际生效的登记项，允许用户配置解决冲突
-        if [ "${_DXVK_OPTION_LINES[$option]}" != "$line" ]; then
-            _DXVK_OPTION_CONFLICTS["$option"]="${_DXVK_OPTION_SOURCES[$option]} 与 $origin"
+        if [ "${_DXVK_OPTION_LINES[$_dxvk_add_option]}" != "$_dxvk_add_line" ]; then
+            _DXVK_OPTION_CONFLICTS["$_dxvk_add_option"]="${_DXVK_OPTION_SOURCES[$_dxvk_add_option]} 与 $_dxvk_add_origin"
         fi
         return 0
     fi
-    _DXVK_OPTION_LINES["$option"]="$line"
-    _DXVK_OPTION_SOURCES["$option"]="$origin"
+    _DXVK_OPTION_LINES["$_dxvk_add_option"]="$_dxvk_add_line"
+    _DXVK_OPTION_SOURCES["$_dxvk_add_option"]="$_dxvk_add_origin"
 }
 
 # 汇总用户配置与功能登记，显式环境变量优先于汇总结果
@@ -106,7 +154,9 @@ dxvk_config_finalize() {
     fi
 
     for option in "${!_DXVK_OPTION_LINES[@]}"; do
-        [[ -z "${options[$option]+exists}" ]] || continue
+        if _dxvk_config_has_user_option "$option"; then
+            continue
+        fi
         [[ -z "${_DXVK_OPTION_CONFLICTS[$option]+exists}" ]] ||
             die 1 dxvk-config "选项 '$option' 的同级来源冲突：${_DXVK_OPTION_CONFLICTS[$option]}"
         options["$option"]="${_DXVK_OPTION_LINES[$option]}"

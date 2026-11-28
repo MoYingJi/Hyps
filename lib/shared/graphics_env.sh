@@ -1,12 +1,14 @@
 #!/hint/bash
 
-#shellcheck source=../libs.sh
-source "$SCRIPT_DIR/libs.sh"
+[[ -n "${__SHARED_GRAPHICS_ENV_SH_LOADED:-}" ]] && return 0
+__SHARED_GRAPHICS_ENV_SH_LOADED=1
 
 #shellcheck source=../config/environment.sh
 source "$SCRIPT_DIR/config/environment.sh"
-#shellcheck source=../environment.sh
-source "$SCRIPT_DIR/environment.sh"
+#shellcheck source=../core/lifecycle.sh
+source "$SCRIPT_DIR/core/lifecycle.sh"
+#shellcheck source=../utils/wine.sh
+source "$SCRIPT_DIR/utils/wine.sh"
 
 # NVAPI 由 dxvk-nvapi 提供，D3D11 与 D3D12 都会用到
 # 历史配置根 nvapi.* 已迁移到 dxvk.nvapi.*
@@ -18,6 +20,9 @@ config_declare dxvk.nvapi.gpu_arch string
 # dxvk.config 成员名直接对应 dxvk.conf 的键，聚合到 DXVK_CONFIG
 config_declare_namespace dxvk.config string --description "DXVK 配置项，成员名对应 dxvk.conf 的键，如 dxgi.customDeviceDesc"
 config_declare dxvk.config.file path --description "dxvk.conf 文件路径，接受宿主路径，运行时转为 Wine Z: 路径"
+env_declare DXVK_CONFIG string
+
+declare -gA _DXVK_OPTION_LINES=() _DXVK_OPTION_SOURCES=() _DXVK_OPTION_CONFLICTS=()
 
 env_encode_nvapi_drs() {
     local key drs_value
@@ -64,35 +69,62 @@ _dxvk_config_option_line() {
     fi
 }
 
-# 汇总 dxvk.config.* 命名空间成员到 DXVK_CONFIG
-# 显式 env.DXVK_CONFIG 或启动时已导出的 DXVK_CONFIG 优先级更高
+# 功能在 load_config 登记选项，同键的用户配置优先
+dxvk_config_add_option() {
+    [[ $# -ge 2 && $# -le 3 ]] ||
+        die 1 dxvk-config "dxvk_config_add_option 用法为 <选项键> <值> [来源]"
+    local option="$1" value="$2" origin="${3:-${FUNCNAME[1]:-运行时功能}}" line
+    _dxvk_config_option_line "$option" "$value" line
+
+    if [[ -n "${_DXVK_OPTION_LINES[$option]+exists}" ]]; then
+        # 解析时只检查实际生效的登记项，允许用户配置解决冲突
+        if [ "${_DXVK_OPTION_LINES[$option]}" != "$line" ]; then
+            _DXVK_OPTION_CONFLICTS["$option"]="${_DXVK_OPTION_SOURCES[$option]} 与 $origin"
+        fi
+        return 0
+    fi
+    _DXVK_OPTION_LINES["$option"]="$line"
+    _DXVK_OPTION_SOURCES["$option"]="$origin"
+}
+
+# 汇总用户配置与功能登记，显式环境变量优先于汇总结果
 dxvk_config_finalize() {
-    local key value line entry
-    local -a lines=()
+    local key option value line source="" registered_source=""
+    local -A options=()
     while IFS= read -r key; do
         [[ "$key" == dxvk.config.* ]] || continue
         [[ "$key" != dxvk.config.file ]] || continue
         config_read "$key" value || continue
-        _dxvk_config_option_line "${key#dxvk.config.}" "$value" line
-        lines+=("$line")
-    done < <(printf '%s\n' "${!CONFIG[@]}" | LC_ALL=C sort)
+        option="${key#dxvk.config.}"
+        _dxvk_config_option_line "$option" "$value" line
+        options["$option"]="$line"
+        source="dxvk.config.*"
+    done < <(printf '%s\n' "${!CONFIG[@]}")
 
-    (( ${#lines[@]} )) || return 0
     if [[ -n "${ENV_PRIORITY[DXVK_CONFIG]+exists}" ]] && (( ENV_PRIORITY[DXVK_CONFIG] >= 20 )); then
         return 0
     fi
 
-    local joined=""
-    for entry in "${lines[@]}"; do
-        joined+="${joined:+; }$entry"
+    for option in "${!_DXVK_OPTION_LINES[@]}"; do
+        [[ -z "${options[$option]+exists}" ]] || continue
+        [[ -z "${_DXVK_OPTION_CONFLICTS[$option]+exists}" ]] ||
+            die 1 dxvk-config "选项 '$option' 的同级来源冲突：${_DXVK_OPTION_CONFLICTS[$option]}"
+        options["$option"]="${_DXVK_OPTION_LINES[$option]}"
+        registered_source="功能登记的 DXVK 选项"
     done
+    (( ${#options[@]} )) || return 0
+
+    local joined=""
+    while IFS= read -r option; do
+        joined+="${joined:+; }${options[$option]}"
+    done < <(printf '%s\n' "${!options[@]}" | LC_ALL=C sort)
     ENV_OUTPUT[DXVK_CONFIG]="$joined"
-    ENV_SOURCE[DXVK_CONFIG]="dxvk.config.*"
+    ENV_SOURCE[DXVK_CONFIG]="$source${registered_source:+${source:+、}$registered_source}"
     ENV_PRIORITY[DXVK_CONFIG]=20
     ENV_CHECK[DXVK_CONFIG]=""
 }
 
-feat_dxvk_env_load_config() {
+_dxvk_env_load_config() {
     local key
     while IFS= read -r key; do
         [[ "$key" != nvapi.* ]] || die 1 dxvk-config "配置项 '$key' 已迁移到 'dxvk.nvapi.*'，请更新配置"
@@ -108,4 +140,4 @@ env_bind dxvk.nvapi.gpu_arch DXVK_NVAPI_GPU_ARCH
 env_bind dxvk.config.file DXVK_CONFIG_FILE --encode wine_unix_path
 
 environment_register_finalizer dxvk_config_finalize
-register_hook load_config feat_dxvk_env_load_config
+register_hook load_config _dxvk_env_load_config

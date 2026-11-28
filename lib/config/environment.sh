@@ -21,7 +21,6 @@ env_declare WINE_ENABLE_STEAM_STUB bool --encode bool01
 # 有些 proton 默认开启 DXVK_HUD=compiler，此处如果未设置则显式指定为关闭
 env_declare DXVK_HUD string --default 0
 env_declare DXVK_HDR bool --encode bool01
-env_declare DXVK_CONFIG string
 env_declare DXVK_ASYNC bool --encode bool01
 env_declare DXVK_GPLASYNCCACHE bool --encode bool01
 env_declare DXVK_FRAME_PACE string

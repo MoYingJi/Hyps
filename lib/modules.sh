@@ -18,6 +18,8 @@ hyps_load_modules() {
     source "$SCRIPT_DIR/shared/xwin_watch.sh" || return $?
     #shellcheck source=shared/dll_injector.sh
     source "$SCRIPT_DIR/shared/dll_injector.sh" || return $?
+    #shellcheck source=shared/graphics_env.sh
+    source "$SCRIPT_DIR/shared/graphics_env.sh" || return $?
 
     local feature_script
     for feature_script in "$SCRIPT_DIR"/features/*.sh; do

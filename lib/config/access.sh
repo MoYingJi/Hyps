@@ -172,7 +172,6 @@ _config_schema_active() {
 }
 
 # 不传前缀时检查全部已声明项，多个前缀之间取并集
-#shellcheck disable=SC2034
 config_validate() {
     local key prefix selected value matched=false
     local -A keys=()

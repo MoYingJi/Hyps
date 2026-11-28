@@ -119,7 +119,6 @@ gi_fps_unlock_compile() {
 # 路径经 argv 传入 root 子 shell，不拼接进脚本；检查必须与 chown 同在 root 下执行，避免符号链接跟随
 gi_fps_unlock_grant_cap() {
     local bin="$1"
-    # shellcheck disable=SC2016 # 单引号有意保留 $1，由子 shell 展开
     local script='
         [ -f "$1" ] && [ ! -L "$1" ] || exit 1
         chown root:root "$1"

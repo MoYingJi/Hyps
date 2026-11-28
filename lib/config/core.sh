@@ -1,5 +1,4 @@
 #!/hint/bash
-#shellcheck disable=SC2034
 
 [[ -n "${__CONFIG_CORE_SH_LOADED:-}" ]] && return 0
 __CONFIG_CORE_SH_LOADED=1

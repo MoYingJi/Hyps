@@ -1,2 +1,4 @@
 external-sources=true
 source-path=SCRIPTDIR
+# 单引号常用于配置模板字面量，其中的 ${...} 由配置模板引擎展开
+disable=SC2016

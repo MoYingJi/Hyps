@@ -44,6 +44,7 @@ compile_commands.json
 !/tools/genshin-d3d12/patch-unitypy.py
 !/tools/genshin-d3d12/patch-bytes.py
 !/tools/gryph-surrogate/gryph-surrogate.c
+!/tools/gpu-spoof/*.c
 !/tools/xwin-watch/*.c
 !/tools/xwin-watch/*.h
 !/tools/xwin-watch/protocols/

@@ -35,6 +35,7 @@
 - [x] 启用 NVIDIA 着色器缓存并自定义路径
 - [x] 清除着色器缓存（部分游戏）
 - [x] 修改 NVIDIA DLSS (DXVK NVAPI) 相关设置
+- [x] 显卡身份伪装（Vulkan 层，说明见 [gpu-spoof.md](gpu-spoof.md)）
 - [x] 修改权限以支持 MangoHud 读取 Intel CPU 功耗
 - [x] 使用 FUSE OverlayFS 分离游戏运行时产生的数据或缓存
 - [x] 记录游玩时间和历史
@@ -59,9 +60,10 @@
  - 下面列出的 Runner 中的依赖。主要就是一些版本的 Proton 和 umu-launcher
  - `sha256sum`、`md5sum`: 用来校验要编译的小工具，和验证游戏文件完整性
  - `curl`、`jq`、`openssl`: 查询游戏最新版本（`game outdated`）
- - `gcc`: 两个用 C 写的小工具
+ - `gcc`: 用 C 写的小工具
     - `tools/fpsunlock/unlocker.c` (还额外需要 `setcap`、`getcap`)
     - `tools/xwin-watch/xwin-watch.c`
+    - `tools/gpu-spoof/vk_gpuspoof.c` (Vulkan 层，编译需 `vulkan-headers`；仅 `features.gpu_spoof.enabled` 时才会编译)
  - `x86_64-w64-mingw32-gcc` (mingw-w64): 交叉编译 Windows 小程序
     - `tools/gryph-surrogate/gryph-surrogate.c`
     - `tools/dll-injector/dll-injector.c`

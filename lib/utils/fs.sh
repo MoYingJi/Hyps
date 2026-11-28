@@ -20,7 +20,7 @@ path_dirname() {
     while [[ "$_dir" == */ && "$_dir" != "/" ]]; do
         _dir="${_dir%/}"
     done
-    # shellcheck disable=SC2034 # Writes through the nameref to the caller's variable.
+    # shellcheck disable=SC2034 # nameref 输出参数
     output="$_dir"
 }
 

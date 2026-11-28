@@ -39,6 +39,7 @@ GAME_DAILY_RESET="04:00 Asia/Shanghai"
 game_install_dir() {
     local game_exe="$1"
     local game_dir
+    # path_dirname 是纯 Bash 实现的 dirname，通过 nameref 返回，避免了 dirname 调用外部程序的开销
     path_dirname "$game_exe" game_dir
     printf '%s\n' "$game_dir"
 }

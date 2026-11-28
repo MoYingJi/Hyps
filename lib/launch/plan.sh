@@ -21,6 +21,7 @@ declare -ga LP_COMMAND=()           # 最终组装好的启动命令
 declare -g LP_GAME_HANDLER="launch_plan_default_game_handler"  # 游戏 handler 函数名，契约见 game_handler.sh
 
 declare -g    LP_PID=""              # 启动的游戏进程 PID
+declare -g    LP_PID_STARTTIME=""    # 游戏进程启动时间，用于校验身份，防止 PID 复用误杀
 declare -g    LP_GAME_EXE=""         # 实际运行的游戏 exe (overlay 开启时为挂载点路径)
 declare -g    LP_GAME_CWD=""         # 实际运行的游戏工作目录
 
@@ -160,6 +161,10 @@ launch_plan_after_snippet_empty() {
 launch_plan_get_pid() {
     printf '%s' "$LP_PID"
 }
+# LP_PID 是否仍是当初启动的那个进程，启动时间不符时视为已被复用
+launch_plan_pid_is_current() {
+    [[ -n "$LP_PID" ]] && process_is_running "$LP_PID" "$LP_PID_STARTTIME"
+}
 launch_plan_set_game_exe() {
     LP_GAME_EXE="$1"
 }
@@ -171,6 +176,48 @@ launch_plan_set_cwd() {
 }
 launch_plan_get_cwd() {
     printf '%s' "$LP_GAME_CWD"
+}
+
+# 收集游戏进程及其全部子孙进程，每行输出 "pid<TAB>starttime"
+# 只包含仍存活且身份匹配的进程，PID 复用或已退出时跳过
+launch_plan_process_collect() {
+    #shellcheck disable=SC2178
+    local -n _out="$1"
+    _out=()
+
+    launch_plan_pid_is_current || return 0
+
+    # 单次扫描 /proc，建立 ppid 到子进程的映射和各进程的启动时间
+    local -A children=() states=() starttimes=()
+    local stat line pid ppid
+    local -a fields
+    for stat in /proc/[0-9]*/stat; do
+        { IFS= read -r line < "$stat"; } 2>/dev/null || continue
+        pid="${stat#/proc/}"
+        pid="${pid%/stat}"
+        line="${line##*) }"
+        read -ra fields <<< "$line"
+        states[$pid]="${fields[0]}"
+        ppid="${fields[1]}"
+        children[$ppid]+=" $pid"
+        starttimes[$pid]="${fields[19]:-0}"
+    done
+
+    # 从游戏进程开始广度优先遍历，按当前扫描到的身份输出
+    local -A seen=()
+    local -a queue=("$LP_PID")
+    local child
+    while [[ "${#queue[@]}" -gt 0 ]]; do
+        pid="${queue[0]}"
+        queue=("${queue[@]:1}")
+        [[ -n "${seen[$pid]:-}" ]] && continue
+        seen[$pid]=1
+        [[ "${states[$pid]:-}" == Z || "${states[$pid]:-}" == X ]] && continue
+        _out+=("$pid"$'\t'"${starttimes[$pid]:-0}")
+        for child in ${children[$pid]:-}; do
+            [[ -n "${seen[$child]:-}" ]] || queue+=("$child")
+        done
+    done
 }
 
 # runner 前缀: runner wrapper + runner.exe + runner.args
@@ -227,6 +274,7 @@ launch_plan_run() {
     pushd "$LP_GAME_CWD" > /dev/null || die 1 lifecycle "无法切换到游戏工作目录: '$LP_GAME_CWD'"
     LD_PRELOAD="$ld_preload" "${cmd[@]}" &
     LP_PID="$!"
+    LP_PID_STARTTIME="$(process_starttime "$LP_PID")"
     log_debug lifecycle "游戏进程 PID: $LP_PID"
     popd > /dev/null || die 1 lifecycle "无法切换回项目根目录"
 
@@ -237,16 +285,9 @@ launch_plan_run() {
 }
 
 launch_plan_kill() {
-    [[ -n "$LP_PID" ]] || return 0
-
-    # 主流程可能已经 wait，不能向复用后的 PID 发信号
-    local pid
-    while IFS= read -r pid; do
-        if [[ "$pid" = "$LP_PID" ]]; then
-            kill "$LP_PID" 2>/dev/null || true
-            break
-        fi
-    done < <(jobs -pr)
+    # 主流程可能已经 wait，starttime 不符时视为 PID 已复用，不再发信号
+    launch_plan_pid_is_current || return 0
+    kill "$LP_PID" 2>/dev/null || true
 }
 
 launch_plan_wait() {
@@ -254,4 +295,5 @@ launch_plan_wait() {
     # 发送信号不代表 runtime 使用者已完成收尾
     wait "$LP_PID" 2>/dev/null || true
     LP_PID=""
+    LP_PID_STARTTIME=""
 }

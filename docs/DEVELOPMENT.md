@@ -131,6 +131,8 @@ Launch Plan 中有游戏运行时实际的 exe、工作目录、启动参数，�
 
 `LP_GAME_EXE` / `LP_GAME_CWD` 由 `game_fs_apply_launch_plan` 从 GameFS 的 `runtime` 视图派生。overlay 不再作为独立 feature 修改 LaunchPlan
 
+Launch Plan 记录游戏进程的 `LP_PID` 和启动时间 `LP_PID_STARTTIME`，`launch_plan_pid_is_current` 判断该 PID 是否仍是当初的进程，`launch_plan_process_collect` 输出该进程及其仍存活的子孙。需要进程收尾的 feature 用这个结果，避免按名称全局 pgrep 误杀
+
 Game Handler 负责 wine 侧的组装，接受一个 nameref 参数，自行获取配置，并将 wine 侧的启动命令输出到给定的 nameref 数组内。默认的 Game Handler 会简单地获取和拼接 Launch Plan 内的游戏 exe 和启动参数。Feature 按需在 Launch Plan 注册 Game Handler。Game Handler 不能共存，同时只能有一个
 
 > [!NOTE]

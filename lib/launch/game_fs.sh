@@ -904,14 +904,14 @@ game_fs_mount() {
             trap - EXIT
             local service_pid="$BASHPID"
             # 先登记再访问 upper，启动器异常退出时也能识别遗留服务
-            if ! _game_fs_record_session "$service_pid" "$(_process_starttime "$service_pid")"; then
+            if ! _game_fs_record_session "$service_pid" "$(process_starttime "$service_pid")"; then
                 log_error game-fs "无法记录 FUSE 服务，取消挂载"
                 exit 1
             fi
             exec "${cmd[@]}"
         ) &
         GAME_FS[overlay_fuse_pid]=$!
-        GAME_FS[overlay_fuse_starttime]="$(_process_starttime "${GAME_FS[overlay_fuse_pid]}")"
+        GAME_FS[overlay_fuse_starttime]="$(process_starttime "${GAME_FS[overlay_fuse_pid]}")"
         GAME_FS[overlay_mounted_by_us]=1
         # 前台服务异步启动，挂载就绪后才能运行 prepare
         local attempt

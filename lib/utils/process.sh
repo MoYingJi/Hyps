@@ -34,7 +34,7 @@ find_pid_by_name() {
 
     if [[ "$newest" -eq 1 ]]; then
         for pid in "${pids[@]}"; do
-            printf '%s %s\n' "$(_process_starttime "$pid")" "$pid"
+            printf '%s %s\n' "$(process_starttime "$pid")" "$pid"
         done | sort -n | tail -n 1 | cut -d' ' -f2
     else
         printf '%s\n' "${pids[@]}"
@@ -54,7 +54,7 @@ _process_cmdline_has_exe() {
 }
 
 # 读取进程启动时间（/proc/<pid>/stat 第 22 个字段），用于 -n 选择最新进程
-_process_starttime() {
+process_starttime() {
     local stat
     local -a fields
 

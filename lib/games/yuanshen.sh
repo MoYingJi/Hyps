@@ -155,6 +155,26 @@ gi_fps_unlock_post_start() {
     gi_fps_unlock_start
 }
 
+# 在 Launch Plan 的进程树里按名称找游戏进程，取启动时间最新的一个
+gi_fps_unlock_find_pid() {
+    local prog="$1"
+    local -a targets=()
+    local entry pid starttime best="" best_start=0
+
+    launch_plan_process_collect targets
+    for entry in "${targets[@]}"; do
+        pid="${entry%%$'\t'*}"
+        starttime="${entry#*$'\t'}"
+        process_matches_name "$pid" "$prog" || continue
+        if [[ -z "$best" || "$starttime" -gt "$best_start" ]]; then
+            best="$pid"
+            best_start="$starttime"
+        fi
+    done
+    [[ -n "$best" ]] || return 1
+    printf '%s\n' "$best"
+}
+
 gi_fps_unlock_start() {
     local bin
     bin="$(cache_bin_path unlocker)"
@@ -174,7 +194,10 @@ gi_fps_unlock_start() {
     fi
 
     local pid
-    pid="$(find_pid_by_name -n "$prog")"
+    if ! pid="$(gi_fps_unlock_find_pid "$prog")"; then
+        log_warn gi-fps-unlock "在游戏进程树中未找到进程: $prog"
+        return 1
+    fi
 
     local args=(--interval "$interval" --fifo "$fifo")
 

@@ -3,135 +3,234 @@
 #shellcheck source=../libs.sh
 source "$SCRIPT_DIR/libs.sh"
 
-#shellcheck source=../config/environment.sh
-source "$SCRIPT_DIR/config/environment.sh"
 #shellcheck source=../environment.sh
 source "$SCRIPT_DIR/environment.sh"
+#shellcheck source=../shared/graphics_env.sh
+source "$SCRIPT_DIR/shared/graphics_env.sh"
 #shellcheck source=../utils/cache.sh
 source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=../utils/toolspec_build.sh
 source "$SCRIPT_DIR/utils/toolspec_build.sh"
 
-# gpu-spoof: 让原生 Vulkan 游戏看到另一块显卡，详见 docs/gpu-spoof.md
-#
-# Vulkan 侧只能靠层（注册表、DXVK 配置、Mesa 环境变量都不参与），所以随仓库带一个层；
-# DXGI/D3D9 必须报回真实卡，否则 Qt 登录界面（走 D3D9/ANGLE）会崩在 d3d9。
-
 GPU_SPOOF_TOOL="$PROJECT_ROOT/tools/gpu-spoof"
 GPU_SPOOF_LIBRARY="libVkLayer_gpuspoof.so"
+GPU_SPOOF_LAYER_NAME="VkLayer_gpuspoof"
 
-config_declare features.gpu_spoof.enabled bool --default false \
-    --description "伪装 Vulkan 游戏看到的显卡"
-config_declare features.gpu_spoof.layer_name string --default "VkLayer_gpuspoof" \
-    --when features.gpu_spoof.enabled --description "层名，与清单里的 name 一致"
-config_declare features.gpu_spoof.layer_dir path --default-fn gpu_spoof_default_layer_dir \
-    --when features.gpu_spoof.enabled --description "层清单目录，默认 loader 会扫描的 XDG 目录"
-config_declare features.gpu_spoof.target string --default "nvidia" \
-    --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_TARGET：nvidia / nvidia-5090 / amd / intel"
-config_declare features.gpu_spoof.name string --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_NAME：只改设备名"
-config_declare features.gpu_spoof.vendor_id string --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_VENDOR_ID"
-config_declare features.gpu_spoof.device_id string --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_DEVICE_ID"
-config_declare features.gpu_spoof.driver_name string --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_DRIVER_NAME"
-config_declare features.gpu_spoof.driver_version string --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_DRIVER_VERSION"
-config_declare features.gpu_spoof.driver_id uint --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_DRIVER_ID：4 = NVIDIA 专有"
-config_declare features.gpu_spoof.proc args --default '[]' --when features.gpu_spoof.enabled \
-    --description "GPUSPOOF_PROC：只对匹配的进程生效，空 = 全部"
-config_declare features.gpu_spoof.log path --when features.gpu_spoof.enabled \
-    --default '"${path.data}/gpu-spoof/gpuspoof.log"' \
-    --description "层日志，必须放在 home 下"
-config_declare features.gpu_spoof.dxvk_report_real bool --default true \
-    --when features.gpu_spoof.enabled \
-    --description "DXGI/D3D9 报回真实卡，保住 D3D9 的登录界面"
-config_declare features.gpu_spoof.real_vendor_id string --when features.gpu_spoof.enabled \
-    --description "真实 vendorID，留空自动探测"
-config_declare features.gpu_spoof.real_device_id string --when features.gpu_spoof.enabled \
-    --description "真实 deviceID，留空自动探测"
-config_declare features.gpu_spoof.real_name string --when features.gpu_spoof.enabled \
-    --description "真实设备名，留空自动探测"
+declare -ga GPU_SPOOF_PRESET_KEYS=()
+declare -gA GPU_SPOOF_PRESETS=()
 
-gpu_spoof_default_layer_dir() {
-    local -n result="$1"
-    result="${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d"
+feat_gpu_spoof_declare_preset() {
+    local key="$1" name="$2" vendor_id="$3" device_id="$4"
+    GPU_SPOOF_PRESET_KEYS+=("$key")
+    GPU_SPOOF_PRESETS["$key.name"]="$name"
+    GPU_SPOOF_PRESETS["$key.vendor_id"]="$vendor_id"
+    GPU_SPOOF_PRESETS["$key.device_id"]="$device_id"
 }
 
-# 输出 "vendor device name"，vendor/device 为不带 0x 的十六进制
-gpu_spoof_probe_real_gpu() {
-    command -v vulkaninfo >/dev/null 2>&1 || return 1
-    local summary vendor device name
-    summary="$(vulkaninfo --summary 2>/dev/null)" || return 1
-    # 锚定行首，vulkaninfo 的层列表里也有 vendorID / deviceID 字样
-    vendor="$(printf '%s\n' "$summary" | awk -F' = ' '/^[[:space:]]*vendorID[[:space:]]*=/ {print $2; exit}')"
-    device="$(printf '%s\n' "$summary" | awk -F' = ' '/^[[:space:]]*deviceID[[:space:]]*=/ {print $2; exit}')"
-    name="$(printf '%s\n' "$summary" | awk -F' = ' '/^[[:space:]]*deviceName[[:space:]]*=/ {print $2; exit}')"
-    [[ -n "$vendor" && -n "$device" ]] || return 1
-    printf '%s %s %s\n' "${vendor#0x}" "${device#0x}" "${name:-unknown}"
+#                             预设键        设备名                               厂商 ID  设备 ID
+feat_gpu_spoof_declare_preset rtx-4090      "NVIDIA GeForce RTX 4090"            0x10de   0x2684
+feat_gpu_spoof_declare_preset rtx-5090      "NVIDIA GeForce RTX 5090"            0x10de   0x2b85
+feat_gpu_spoof_declare_preset rx-7900-xtx   "AMD Radeon RX 7900 XTX"             0x1002   0x744c
+feat_gpu_spoof_declare_preset arc-a770      "Intel(R) Arc(TM) A770 Graphics"     0x8086   0x56a0
+
+config_declare features.gpu_spoof.enabled bool --in game-instance --default false \
+    --validate feat_gpu_spoof_validate_enabled \
+    --description "伪装 Vulkan 游戏看到的显卡"
+config_declare features.gpu_spoof.preset enum --in game-instance --when features.gpu_spoof.enabled \
+    --choices "$(IFS=,; printf '%s' "${GPU_SPOOF_PRESET_KEYS[*]}")" --description "可选的显卡型号预设"
+config_declare features.gpu_spoof.name string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_name --description "设备名，覆盖预设中的名称"
+config_declare features.gpu_spoof.vendor_id string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_pci_id --description "PCI 厂商 ID，与 device_id 成对设置"
+config_declare features.gpu_spoof.device_id string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_pci_id --description "PCI 设备 ID，与 vendor_id 成对设置"
+config_declare features.gpu_spoof.driver_name string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_name --description "高级选项，覆盖 Vulkan 驱动名称"
+config_declare features.gpu_spoof.driver_id uint --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_driver_id --description "高级选项，覆盖 Vulkan 驱动 ID"
+config_declare features.gpu_spoof.driver_version uint --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_driver_version --description "高级选项，覆盖 Vulkan 报告的驱动版本原始数值"
+config_declare features.gpu_spoof.proc array --in game-instance --when features.gpu_spoof.enabled \
+    --required --validate feat_gpu_spoof_validate_proc --description "允许改写显卡身份的进程文件名"
+config_declare features.gpu_spoof.log enum --in game-instance --when features.gpu_spoof.enabled \
+    --choices stderr,stdout,file,off --default stderr --description "层日志输出目标"
+config_declare features.gpu_spoof.log_file path --in game-instance --when features.gpu_spoof.enabled \
+    --default '"${path.data}/gpu-spoof/gpuspoof.log"' --description "log 为 file 时的日志路径"
+config_declare features.gpu_spoof.dxvk_report_real bool --in game-instance --when features.gpu_spoof.enabled \
+    --default false --description "探测唯一可见的 Vulkan GPU，将其真实身份传给 DXGI 和 D3D9"
+
+# 整组传输变量由本次配置生成，空值用于清除继承的字段
+env_bind env.GPUSPOOF_NAME GPUSPOOF_NAME --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_VENDOR_ID GPUSPOOF_VENDOR_ID --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_DEVICE_ID GPUSPOOF_DEVICE_ID --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_DRIVER_NAME GPUSPOOF_DRIVER_NAME --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_DRIVER_ID GPUSPOOF_DRIVER_ID --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_DRIVER_VERSION GPUSPOOF_DRIVER_VERSION --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_PROC GPUSPOOF_PROC --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_LOG GPUSPOOF_LOG --policy replace --when features.gpu_spoof.enabled
+
+feat_gpu_spoof_validate_enabled() {
+    [[ "$1" == true ]] || return 0
+    if config_has features.gpu_spoof.vendor_id; then
+        config_has features.gpu_spoof.device_id || die 1 gpu-spoof "vendor_id 和 device_id 必须成对设置"
+    elif config_has features.gpu_spoof.device_id; then
+        die 1 gpu-spoof "vendor_id 和 device_id 必须成对设置"
+    fi
+
+    local key
+    for key in preset name vendor_id driver_name driver_id driver_version; do
+        config_has "features.gpu_spoof.$key" && return 0
+    done
+    die 1 gpu-spoof "请设置 preset、name、一对 PCI ID 或驱动字段"
+}
+
+feat_gpu_spoof_validate_name() {
+    local LC_ALL=C
+    [[ -n "$1" && ${#1} -lt 256 ]]
+}
+
+feat_gpu_spoof_validate_pci_id() {
+    [[ "$1" =~ ^0[xX][0-9a-fA-F]{1,4}$ ]]
+}
+
+feat_gpu_spoof_validate_driver_id() {
+    [[ ${#1} -le 10 ]] && (( $1 > 0 && $1 < 2147483647 ))
+}
+
+feat_gpu_spoof_validate_driver_version() {
+    [[ ${#1} -le 10 ]] && (( $1 <= 4294967295 ))
+}
+
+feat_gpu_spoof_validate_proc() {
+    local -a processes=()
+    local process
+    parse_array "$1" processes || return 1
+    (( ${#processes[@]} > 0 )) || return 1
+    for process in "${processes[@]}"; do
+        [[ -n "$process" && "$process" != */* && "$process" != *\\* && "$process" != *[[:cntrl:]]* ]] || return 1
+    done
+}
+
+feat_gpu_spoof_configure_dxvk() {
+    if ! command -v vulkaninfo >/dev/null; then
+        log_warn gpu-spoof "缺少 vulkaninfo，跳过 DXVK 真实显卡身份探测"
+        return 0
+    fi
+
+    local summary
+    # 排除启动环境中强制启用的层，保留宿主的设备选择环境
+    if ! summary="$(LC_ALL=C env -u VK_INSTANCE_LAYERS -u VK_LOADER_LAYERS_ENABLE GPUSPOOF_PROC= vulkaninfo --summary 2>/dev/null)"; then
+        log_warn gpu-spoof "vulkaninfo 探测失败，跳过 DXVK 真实显卡身份设置"
+        return 0
+    fi
+
+    local -a gpus=()
+    mapfile -t gpus < <(LC_ALL=C awk '
+        function emit() {
+            if (gpu["deviceType"] ~ /_GPU$/)
+                printf "%s\t%s\t%s\n", gpu["vendorID"], gpu["deviceID"], gpu["deviceName"]
+        }
+        /^[[:space:]]*GPU[0-9]+:/ {
+            emit()
+            delete gpu
+            in_gpu = 1
+            next
+        }
+        in_gpu && /^[[:space:]]*(vendorID|deviceID|deviceType|deviceName)[[:space:]]*=/ {
+            key = value = $0
+            sub(/^[[:space:]]*/, "", key)
+            sub(/[[:space:]]*=.*/, "", key)
+            sub(/^[^=]*=[[:space:]]*/, "", value)
+            sub(/[[:space:]]*$/, "", value)
+            gpu[key] = value
+        }
+        END { emit() }
+    ' <<< "$summary")
+    if (( ${#gpus[@]} != 1 )); then
+        log_warn gpu-spoof "宿主 Vulkan 可见 ${#gpus[@]} 张 GPU，无法唯一确定 DXVK 显卡身份，请用 dxvk.config.* 显式设置"
+        return 0
+    fi
+
+    local vendor_id device_id name
+    IFS=$'\t' read -r vendor_id device_id name <<< "${gpus[0]}"
+    if ! feat_gpu_spoof_validate_pci_id "$vendor_id" || ! feat_gpu_spoof_validate_pci_id "$device_id"; then
+        log_warn gpu-spoof "探测到的 GPU 缺少可用的 PCI ID，跳过 DXVK 真实显卡身份设置"
+        return 0
+    fi
+    printf -v vendor_id '%04x' "$((16#${vendor_id:2}))"
+    printf -v device_id '%04x' "$((16#${device_id:2}))"
+
+    local -A options=([customVendorId]="$vendor_id" [customDeviceId]="$device_id") registration=()
+    if [[ "$name" == *'"'* || "$name" == *';'* ]]; then
+        log_warn gpu-spoof "真实 GPU 名称含 DXVK 配置分隔符，仅登记 PCI ID"
+    elif [[ -n "$name" ]]; then
+        options[customDeviceDesc]="$name"
+    fi
+
+    local api option value whole_override=""
+    for api in dxgi d3d9; do
+        for option in "${!options[@]}"; do
+            value="${options[$option]}"
+            dxvk_config_add_option "$api.$option" "$value" gpu-spoof registration
+            [[ "${registration[status]}" == shadowed ]] || continue
+            if [[ ! -v 'registration[value]' ]]; then
+                whole_override="${registration[key]}（${registration[source]}）"
+            elif [[ "${registration[value]}" != "$value" ]]; then
+                log_warn gpu-spoof "自动显卡身份选项 $api.$option 由 ${registration[key]}（${registration[source]}）覆盖"
+            fi
+        done
+    done
+    if [[ -n "$whole_override" ]]; then
+        log_warn gpu-spoof "自动显卡身份选项由 $whole_override 整串覆盖"
+    fi
 }
 
 feat_gpu_spoof_load_config() {
     config_is_true features.gpu_spoof.enabled || return 0
 
-    local layer_name target log_path
-    config_read features.gpu_spoof.layer_name layer_name
-    config_read features.gpu_spoof.target target
-    config_read features.gpu_spoof.log log_path
-
-    vulkan_layer_add "$layer_name"
-
-    [[ -n "$log_path" ]] && config_set env.GPUSPOOF_LOG "$log_path"
-    [[ -n "$target" ]] && config_set env.GPUSPOOF_TARGET "$target"
-
-    local key value
-    for key in name vendor_id device_id driver_name driver_version driver_id; do
-        config_read "features.gpu_spoof.$key" value
-        [[ -n "$value" ]] || continue
-        case "$key" in
-            name) config_set env.GPUSPOOF_NAME "$value" ;;
-            vendor_id) config_set env.GPUSPOOF_VENDOR_ID "$value" ;;
-            device_id) config_set env.GPUSPOOF_DEVICE_ID "$value" ;;
-            driver_name) config_set env.GPUSPOOF_DRIVER_NAME "$value" ;;
-            driver_version) config_set env.GPUSPOOF_DRIVER_VERSION "$value" ;;
-            driver_id) config_set env.GPUSPOOF_DRIVER_ID "$value" ;;
-        esac
-    done
-
-    local -a procs=()
-    config_read_array features.gpu_spoof.proc procs
-    if [[ "${#procs[@]}" -gt 0 ]]; then
-        local IFS=,
-        config_set env.GPUSPOOF_PROC "${procs[*]}"
+    local preset name="" vendor_id="" device_id="" driver_name driver_id driver_version process_list log_target identity
+    local -a processes=()
+    config_read features.gpu_spoof.preset preset
+    if [[ -n "$preset" ]]; then
+        name="${GPU_SPOOF_PRESETS[$preset.name]}"
+        vendor_id="${GPU_SPOOF_PRESETS[$preset.vendor_id]}"
+        device_id="${GPU_SPOOF_PRESETS[$preset.device_id]}"
     fi
+    if config_has features.gpu_spoof.name; then
+        config_read features.gpu_spoof.name name
+    fi
+    if config_has features.gpu_spoof.vendor_id; then
+        config_read features.gpu_spoof.vendor_id vendor_id
+        config_read features.gpu_spoof.device_id device_id
+        printf -v vendor_id '0x%04x' "$((16#${vendor_id:2}))"
+        printf -v device_id '0x%04x' "$((16#${device_id:2}))"
+    fi
+    config_read_array features.gpu_spoof.proc processes
+    printf -v process_list '%s\n' "${processes[@]}"
+    config_read features.gpu_spoof.driver_name driver_name
+    config_read features.gpu_spoof.driver_id driver_id
+    config_read features.gpu_spoof.driver_version driver_version
+    config_read features.gpu_spoof.log log_target
+    case "$log_target" in
+        file)
+            config_read features.gpu_spoof.log_file log_target
+            [[ -n "$log_target" ]] || die 1 gpu-spoof "日志文件路径不能为空"
+            ;;
+        off) log_target="" ;;
+    esac
 
-    # DXGI/D3D9 报回真实卡：DXVK 选项交给 dxvk.config 汇总，用户写 dxvk.config.* 可覆盖
+    config_set env.GPUSPOOF_NAME "$name"
+    config_set env.GPUSPOOF_VENDOR_ID "$vendor_id"
+    config_set env.GPUSPOOF_DEVICE_ID "$device_id"
+    config_set env.GPUSPOOF_DRIVER_NAME "$driver_name"
+    config_set env.GPUSPOOF_DRIVER_ID "$driver_id"
+    config_set env.GPUSPOOF_DRIVER_VERSION "$driver_version"
+    config_set env.GPUSPOOF_PROC "${process_list%$'\n'}"
+    config_set env.GPUSPOOF_LOG "$log_target"
+    vulkan_layer_add "$GPU_SPOOF_LAYER_NAME"
+
     if config_is_true features.gpu_spoof.dxvk_report_real; then
-        local vendor device name probe
-        config_read features.gpu_spoof.real_vendor_id vendor
-        config_read features.gpu_spoof.real_device_id device
-        config_read features.gpu_spoof.real_name name
-        if [[ -z "$vendor" || -z "$device" ]]; then
-            if probe="$(gpu_spoof_probe_real_gpu)"; then
-                vendor="${probe%% *}"
-                probe="${probe#* }"
-                device="${probe%% *}"
-                name="${probe#* }"
-            else
-                log_warn gpu-spoof "探测不到真实显卡，DXGI/D3D9 解耦未启用"
-            fi
-        fi
-        if [[ -n "$vendor" && -n "$device" ]]; then
-            dxvk_config_add_option dxgi.customVendorId "${vendor#0x}"
-            dxvk_config_add_option dxgi.customDeviceId "${device#0x}"
-            dxvk_config_add_option dxgi.customDeviceDesc "${name:-unknown}"
-            dxvk_config_add_option d3d9.customVendorId "${vendor#0x}"
-            dxvk_config_add_option d3d9.customDeviceId "${device#0x}"
-            dxvk_config_add_option d3d9.customDeviceDesc "${name:-unknown}"
-        fi
+        feat_gpu_spoof_configure_dxvk
     fi
 
     if ! config_is_true gamescope.enabled; then
@@ -139,7 +238,11 @@ feat_gpu_spoof_load_config() {
     fi
 
     register_hook prepare feat_gpu_spoof_prepare
-    log_info gpu-spoof "伪装显卡: ${target:-自定义}（层 $layer_name）"
+    identity="$name"
+    if [[ -z "$identity" && -n "$vendor_id" ]]; then
+        identity="$vendor_id:$device_id"
+    fi
+    log_info gpu-spoof "伪装显卡: ${identity:-驱动信息}（层 $GPU_SPOOF_LAYER_NAME）"
 }
 
 register_hook load_config feat_gpu_spoof_load_config
@@ -180,19 +283,15 @@ EOF
 }
 
 feat_gpu_spoof_prepare() {
-    local layer_name layer_dir log_path library
-    config_read features.gpu_spoof.layer_name layer_name
-    config_read features.gpu_spoof.layer_dir layer_dir
-    config_read features.gpu_spoof.log log_path
-
+    local layer_dir="${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d" library log_target
     library="$(cache_bin_path "$GPU_SPOOF_LIBRARY")"
     check_cache_and_compile "gpu-spoof" "$library" \
         gpu_spoof_all_source gpu_spoof_verify_output gpu_spoof_compile
 
     mkdir -p "$layer_dir" || die 1 gpu-spoof "无法创建层目录：$layer_dir"
-    gpu_spoof_write_manifest "$layer_dir" "$layer_name" "$library"
+    gpu_spoof_write_manifest "$layer_dir" "$GPU_SPOOF_LAYER_NAME" "$library"
 
-    if [[ -n "$log_path" ]]; then
-        mkdir -p "$(dirname -- "$log_path")" || die 1 gpu-spoof "无法创建日志目录：$log_path"
+    if environment_read GPUSPOOF_LOG log_target && [[ "$log_target" == /* ]]; then
+        mkdir -p "$(dirname -- "$log_target")" || die 1 gpu-spoof "无法创建日志目录：$log_target"
     fi
 }

@@ -1,39 +1,29 @@
 /*
  * VkLayer_gpuspoof — 只改「报出去的显卡身份」，不碰真实渲染路径。
  *
- * 拦截：
- *   vkGetPhysicalDeviceProperties    -> deviceName / vendorID / deviceID / driverVersion
- *   vkGetPhysicalDeviceProperties2   -> 同上 + pNext 链里的
- *                                       VkPhysicalDeviceDriverProperties(KHR/1.2)
- *   vkEnumeratePhysicalDevices       -> 记录 pd -> instance 映射（Properties2 需要拿回 next 层入口）
+ * 改写 vkGetPhysicalDeviceProperties(2) 报出的设备和驱动字段
  *
- * 配置（env 优先，其次配置文件，两者都没有就完全不动作）：
- *   GPUSPOOF_TARGET        nvidia | amd | intel
- *   GPUSPOOF_NAME          设备名，覆盖 preset
- *   GPUSPOOF_VENDOR_ID     0x10de 之类
- *   GPUSPOOF_DEVICE_ID     0x2684 之类
- *   GPUSPOOF_DRIVER_NAME   驱动名（VkPhysicalDeviceDriverProperties.driverName）
- *   GPUSPOOF_DRIVER_VERSION  "580.65.06"（NVIDIA 编码）或裸整数
- *   GPUSPOOF_DRIVER_ID     驱动 ID 枚举值，十六进制或十进制
- *   GPUSPOOF_CONFIG        配置文件路径（默认 ~/.config/gpuspoof.conf）
- *
- * 构建：Hyps 用 toolspec 编译（tools/gpu-spoof/toolspec.sh），产物落到 $CACHE_DIR/bin；
- *       手动等价命令：gcc -O2 -fPIC -shared -Wall -Wextra -o libVkLayer_gpuspoof.so vk_gpuspoof.c
+ * 运行时只读取 Hyps 已解析的字段
+ *   GPUSPOOF_NAME       设备名，空值保留原值
+ *   GPUSPOOF_VENDOR_ID  四位十六进制 PCI 厂商 ID，带 0x 前缀
+ *   GPUSPOOF_DEVICE_ID  四位十六进制 PCI 设备 ID，带 0x 前缀
+ *   GPUSPOOF_DRIVER_NAME     驱动名
+ *   GPUSPOOF_DRIVER_ID       十进制 VkDriverId 数值
+ *   GPUSPOOF_DRIVER_VERSION  十进制 Vulkan 驱动版本原始数值
+ *   GPUSPOOF_PROC       以换行分隔的进程文件名
+ *   GPUSPOOF_LOG        stdout、stderr 或绝对文件路径，空值关闭
  *
  * 三条 loader 硬约束（违反会 205 条 Bad destination 或段错误）：
  *   1. 协商里 pfnGetDeviceProcAddr 必须给 NULL；
  *   2. 不要导出老式 vkGetInstanceProcAddr / vkGetDeviceProcAddr 符号；
- *   3. 属性钩子挂 vkGetInstanceProcAddr，vkGetPhysicalDeviceProcAddr 只透传（实例级函数别塞进去）。
- *
- * 另外：伪装成 N 卡时 DXGI/D3D9 必须报回真实卡（Qt 登录界面走 D3D9/ANGLE），
- * 这一半由 Hyps 的 features.gpu_spoof 生成 dxvk 配置解决。
+ *   3. 属性钩子挂 vkGetInstanceProcAddr，物理设备函数查询也沿对应实例的层链转发。
  */
 
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
+#include <pthread.h>
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
 
@@ -41,40 +31,33 @@
 #define VK_LAYER_EXPORT __attribute__((visibility("default")))
 #endif
 
-#define GPUSPOOF_MAX_INSTANCES 8
-#define GPUSPOOF_MAX_PHYSDEVS 32
 #define GPUSPOOF_ENV_PREFIX "GPUSPOOF_"
 
-typedef struct {
+typedef struct SpoofInstance {
+    const void *key;
     VkInstance instance;
     PFN_vkGetInstanceProcAddr next_gipa;
-    PFN_vkGetDeviceProcAddr next_gdpa;
+    PFN_GetPhysicalDeviceProcAddr next_pdpa;
+    struct SpoofInstance *next;
 } SpoofInstance;
 
-typedef struct {
-    VkPhysicalDevice pd;
-    VkInstance instance;
-} SpoofPhysDev;
-
-static SpoofInstance g_instances[GPUSPOOF_MAX_INSTANCES];
-static int g_instance_count;
-static SpoofPhysDev g_physdevs[GPUSPOOF_MAX_PHYSDEVS];
-static int g_physdev_count;
+static SpoofInstance *g_instances;
+static pthread_mutex_t g_instances_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
     int enabled;
-    int has_vendor, has_device, has_name, has_driver_version, has_driver_id, has_driver_name;
+    int has_pci_ids;
+    int has_driver_version;
     uint32_t vendor_id, device_id;
-    char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
     uint32_t driver_version;
-    int32_t driver_id;
+    VkDriverId driver_id;
+    char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
     char driver_name[VK_MAX_DRIVER_NAME_SIZE];
-    int has_driver_info;
-    char driver_info[VK_MAX_DRIVER_INFO_SIZE];
+    FILE *log;
 } SpoofConfig;
 
 static SpoofConfig g_cfg;
-static int g_cfg_loaded;
+static pthread_once_t g_cfg_once = PTHREAD_ONCE_INIT;
 
 static void str_copy(char *dst, size_t cap, const char *src)
 {
@@ -83,278 +66,178 @@ static void str_copy(char *dst, size_t cap, const char *src)
     snprintf(dst, cap, "%s", src ? src : "");
 }
 
-static const char *trim(char *s)
+static int parse_pci_id(const char *value, uint32_t *out)
 {
-    char *end;
-    while (*s && isspace((unsigned char)*s))
-        s++;
-    end = s + strlen(s);
-    while (end > s && isspace((unsigned char)end[-1]))
-        *--end = '\0';
-    return s;
-}
-
-static int parse_u32(const char *s, uint32_t *out)
-{
-    char *end = NULL;
-    unsigned long long v;
-    if (!s || !*s)
+    if (strlen(value) != 6 || value[0] != '0' || value[1] != 'x' ||
+        strspn(value + 2, "0123456789abcdefABCDEF") != 4)
         return 0;
-    v = strtoull(s, &end, 0);
-    if (end == s)
-        return 0;
-    *out = (uint32_t)v;
+    *out = (uint32_t)strtoul(value + 2, NULL, 16);
     return 1;
 }
 
-static uint32_t encode_nv_version(unsigned major, unsigned minor, unsigned sub, unsigned patch)
+static int parse_uint32(const char *value, uint32_t *out)
 {
-    return ((major & 0x3ffu) << 22) | ((minor & 0xffu) << 14) | ((sub & 0xffu) << 6) | (patch & 0x3fu);
-}
-
-static int parse_driver_version(const char *s, uint32_t *out)
-{
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    if (!s || !*s)
+    size_t digits = strspn(value, "0123456789");
+    if (digits == 0 || digits > 10 || value[digits])
         return 0;
-    if (sscanf(s, "%u.%u.%u.%u", &a, &b, &c, &d) >= 2) {
-        *out = encode_nv_version(a, b, c, d);
-        return 1;
-    }
-    return parse_u32(s, out);
+    unsigned long long number = strtoull(value, NULL, 10);
+    if (number > UINT32_MAX)
+        return 0;
+    *out = (uint32_t)number;
+    return 1;
 }
 
-static void apply_preset(const char *target)
+static unsigned char ascii_lower(unsigned char ch)
 {
-    if (!target || !*target)
-        return;
-    if (!strcmp(target, "nvidia")) {
-        g_cfg.has_vendor = g_cfg.has_device = g_cfg.has_name = 1;
-        g_cfg.vendor_id = 0x10DE;
-        g_cfg.device_id = 0x2684;
-        str_copy(g_cfg.name, sizeof(g_cfg.name), "NVIDIA GeForce RTX 4090");
-    } else if (!strcmp(target, "nvidia-5090") || !strcmp(target, "rtx5090") ||
-               !strcmp(target, "nvidia50")) {
-        g_cfg.has_vendor = g_cfg.has_device = g_cfg.has_name = 1;
-        g_cfg.has_driver_name = g_cfg.has_driver_id = g_cfg.has_driver_version = 1;
-        g_cfg.vendor_id = 0x10DE;   /* NVIDIA */
-        g_cfg.device_id = 0x2B85;   /* GB202 -- GeForce RTX 5090 */
-        str_copy(g_cfg.name, sizeof(g_cfg.name), "NVIDIA GeForce RTX 5090");
-        str_copy(g_cfg.driver_name, sizeof(g_cfg.driver_name), "NVIDIA");
-        str_copy(g_cfg.driver_info, sizeof(g_cfg.driver_info), "590.48.01");
-        g_cfg.has_driver_info = 1;
-        g_cfg.driver_version = encode_nv_version(590, 48, 1, 0);
-        g_cfg.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY;
-    } else if (!strcmp(target, "amd")) {
-        g_cfg.has_vendor = g_cfg.has_device = g_cfg.has_name = 1;
-        g_cfg.vendor_id = 0x1002;
-        g_cfg.device_id = 0x744C;
-        str_copy(g_cfg.name, sizeof(g_cfg.name), "AMD Radeon RX 7900 XTX");
-    } else if (!strcmp(target, "intel")) {
-        g_cfg.has_vendor = g_cfg.has_device = g_cfg.has_name = 1;
-        g_cfg.vendor_id = 0x8086;
-        g_cfg.device_id = 0x56A0;
-        str_copy(g_cfg.name, sizeof(g_cfg.name), "Intel(R) Arc(TM) A770 Graphics");
-    }
+    return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
 }
 
-/* 一个 key=value 处理器，env 与配置文件共用 */
-static void apply_kv(const char *key, const char *value)
+static int proc_name_equal(const char *base, const char *entry, size_t length)
 {
-    uint32_t u = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (ascii_lower(base[i]) != ascii_lower(entry[i]))
+            return 0;
+    }
+    return 1;
+}
 
-    if (!key || !value)
-        return;
+static int proc_matches(const char *list)
+{
+    char *argv0 = NULL;
+    size_t capacity = 0;
+    int matches = 0;
 
-    if (!strcmp(key, "target")) {
-        apply_preset(value);
-    } else if (!strcmp(key, "name")) {
-        str_copy(g_cfg.name, sizeof(g_cfg.name), value);
-        g_cfg.has_name = 1;
-    } else if (!strcmp(key, "vendor_id")) {
-        if (parse_u32(value, &u)) {
-            g_cfg.vendor_id = u;
-            g_cfg.has_vendor = 1;
+    if (!list || !*list)
+        return 0;
+    FILE *file = fopen("/proc/self/cmdline", "rb");
+    if (!file)
+        return 0;
+    ssize_t length = getdelim(&argv0, &capacity, '\0', file);
+    fclose(file);
+
+    if (length > 0) {
+        const char *base = argv0;
+        for (const char *ch = argv0; *ch; ++ch) {
+            if (*ch == '/' || *ch == '\\')
+                base = ch + 1;
         }
-    } else if (!strcmp(key, "device_id")) {
-        if (parse_u32(value, &u)) {
-            g_cfg.device_id = u;
-            g_cfg.has_device = 1;
-        }
-    } else if (!strcmp(key, "driver_name")) {
-        str_copy(g_cfg.driver_name, sizeof(g_cfg.driver_name), value);
-        g_cfg.has_driver_name = 1;
-    } else if (!strcmp(key, "driver_version")) {
-        if (parse_driver_version(value, &u)) {
-            g_cfg.driver_version = u;
-            g_cfg.has_driver_version = 1;
-        }
-    } else if (!strcmp(key, "driver_info")) {
-        str_copy(g_cfg.driver_info, sizeof(g_cfg.driver_info), value);
-        g_cfg.has_driver_info = 1;
-    } else if (!strcmp(key, "driver_id")) {
-        if (parse_u32(value, &u)) {
-            g_cfg.driver_id = (int32_t)u;
-            g_cfg.has_driver_id = 1;
-        }
-    }
-}
 
-static void load_config_file(const char *path)
-{
-    FILE *f;
-    char line[512];
-
-    if (!path || !*path)
-        return;
-    f = fopen(path, "r");
-    if (!f)
-        return;
-    while (fgets(line, sizeof(line), f)) {
-        char *eq;
-        const char *k, *v;
-        char *hash = strchr(line, '#');
-        if (hash)
-            *hash = '\0';
-        eq = strchr(line, '=');
-        if (!eq)
-            continue;
-        *eq = '\0';
-        k = trim(line);
-        v = trim(eq + 1);
-        if (*k)
-            apply_kv(k, v);
-    }
-    fclose(f);
-}
-
-/* GPUSPOOF_PROC="Games.exe,Endfield.exe"：只对这些可执行文件生效（逗号/分号分隔，
-   大小写不敏感的子串匹配）。Wine 前缀里 explorer.exe / xalia.exe 等辅助进程也各自
-   建 Vulkan 实例，不设白名单会把它们一起骗掉。 */
-static int proc_matches(void)
-{
-    const char *pat = getenv(GPUSPOOF_ENV_PREFIX "PROC");
-    char cmdline[2048];
-    size_t n, len, i;
-    const char *base = NULL;
-    FILE *f;
-
-    if (!pat || !*pat)
-        return 1;
-    f = fopen("/proc/self/cmdline", "rb");
-    if (!f)
-        return 1;
-    n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
-    fclose(f);
-    if (n == 0)
-        return 1;
-    cmdline[n] = '\0';
-    len = strnlen(cmdline, n);
-    for (i = 0; i < len; i++) {
-        if (cmdline[i] == '\\' || cmdline[i] == '/')
-            base = cmdline + i + 1;
-    }
-    if (!base)
-        base = cmdline;
-
-    for (i = 0; pat[i];) {
-        char tok[128];
-        size_t t = 0;
-        while (pat[i] == ' ' || pat[i] == ',' || pat[i] == ';')
-            i++;
-        while (pat[i] && pat[i] != ',' && pat[i] != ';' && t + 1 < sizeof(tok))
-            tok[t++] = pat[i++];
-        tok[t] = '\0';
-        if (t && strcasestr(base, tok))
-            return 1;
-    }
-    return 0;
-}
-
-static void config_load_once(void)
-{
-    static const char *const keys[] = {
-        "TARGET", "NAME", "VENDOR_ID", "DEVICE_ID",
-        "DRIVER_NAME", "DRIVER_VERSION", "DRIVER_ID", "DRIVER_INFO",
-    };
-    static const char *const names[] = {
-        "target", "name", "vendor_id", "device_id",
-        "driver_name", "driver_version", "driver_id", "driver_info",
-    };
-    char env_key[64], conf_path[1024] = {0};
-    const char *cfg_env;
-    size_t i;
-
-    if (g_cfg_loaded)
-        return;
-    g_cfg_loaded = 1;
-
-    for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-        const char *v;
-        snprintf(env_key, sizeof(env_key), GPUSPOOF_ENV_PREFIX "%s", keys[i]);
-        v = getenv(env_key);
-        if (v && *v)
-            apply_kv(names[i], v);
-    }
-
-    cfg_env = getenv(GPUSPOOF_ENV_PREFIX "CONFIG");
-    if (cfg_env && *cfg_env) {
-        load_config_file(cfg_env);
-    } else {
-        const char *home = getenv("HOME");
-        if (home && *home) {
-            snprintf(conf_path, sizeof(conf_path), "%s/.config/gpuspoof.conf", home);
-            load_config_file(conf_path);
+        size_t base_length = strlen(base);
+        while (*list) {
+            size_t entry_length = strcspn(list, "\n");
+            if (entry_length != 0 && entry_length == base_length &&
+                proc_name_equal(base, list, entry_length)) {
+                matches = 1;
+                break;
+            }
+            list += entry_length;
+            if (*list == '\n')
+                ++list;
         }
     }
 
-    g_cfg.enabled = g_cfg.has_vendor || g_cfg.has_device || g_cfg.has_name ||
-                    g_cfg.has_driver_version || g_cfg.has_driver_id || g_cfg.has_driver_name ||
-                    g_cfg.has_driver_info;
-
-    if (g_cfg.enabled && !proc_matches())
-        g_cfg.enabled = 0;
+    free(argv0);
+    return matches;
 }
 
-static SpoofInstance *find_instance(VkInstance instance)
+static void load_config(void)
 {
-    int i;
-    for (i = 0; i < g_instance_count; i++) {
-        if (g_instances[i].instance == instance)
-            return &g_instances[i];
+    const char *name = getenv(GPUSPOOF_ENV_PREFIX "NAME");
+    const char *vendor = getenv(GPUSPOOF_ENV_PREFIX "VENDOR_ID");
+    const char *device = getenv(GPUSPOOF_ENV_PREFIX "DEVICE_ID");
+    const char *driver_name = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_NAME");
+    const char *driver_id = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_ID");
+    const char *driver_version = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_VERSION");
+    int has_vendor = vendor && *vendor;
+    int has_device = device && *device;
+
+    if (!proc_matches(getenv(GPUSPOOF_ENV_PREFIX "PROC")))
+        return;
+    if (has_vendor != has_device)
+        return;
+    if (has_vendor && (!parse_pci_id(vendor, &g_cfg.vendor_id) ||
+                       !parse_pci_id(device, &g_cfg.device_id)))
+        return;
+    if (name && strlen(name) >= sizeof(g_cfg.name))
+        return;
+    if (driver_name && strlen(driver_name) >= sizeof(g_cfg.driver_name))
+        return;
+    if (driver_id && *driver_id) {
+        uint32_t id;
+        if (!parse_uint32(driver_id, &id) || id == 0 || id >= VK_DRIVER_ID_MAX_ENUM)
+            return;
+        g_cfg.driver_id = (VkDriverId)id;
     }
-    return g_instance_count > 0 ? &g_instances[0] : NULL;
-}
-
-static VkInstance instance_for_pd(VkPhysicalDevice pd)
-{
-    int i;
-    for (i = 0; i < g_physdev_count; i++) {
-        if (g_physdevs[i].pd == pd)
-            return g_physdevs[i].instance;
+    if (driver_version && *driver_version) {
+        if (!parse_uint32(driver_version, &g_cfg.driver_version))
+            return;
+        g_cfg.has_driver_version = 1;
     }
-    return g_instance_count > 0 ? g_instances[0].instance : VK_NULL_HANDLE;
+    if (!has_vendor && (!name || !*name) && (!driver_name || !*driver_name) &&
+        !g_cfg.driver_id && !g_cfg.has_driver_version)
+        return;
+
+    const char *log_target = getenv(GPUSPOOF_ENV_PREFIX "LOG");
+    if (log_target) {
+        if (!strcmp(log_target, "stdout"))
+            g_cfg.log = stdout;
+        else if (!strcmp(log_target, "stderr"))
+            g_cfg.log = stderr;
+        else if (*log_target == '/')
+            g_cfg.log = fopen(log_target, "a");
+    }
+
+    g_cfg.has_pci_ids = has_vendor;
+    str_copy(g_cfg.name, sizeof(g_cfg.name), name);
+    str_copy(g_cfg.driver_name, sizeof(g_cfg.driver_name), driver_name);
+    g_cfg.enabled = 1;
 }
 
-static void log_patch(VkPhysicalDeviceProperties *before, const VkPhysicalDeviceProperties *after)
+/* 同一实例和它的物理设备共用 loader 分发表，其他层可在应用枚举前查询设备属性 */
+static const void *instance_key(const void *handle)
 {
-    static FILE *log;
-    static int tried;
+    const void *key;
+    memcpy(&key, handle, sizeof(key));
+    return key;
+}
+
+static SpoofInstance find_instance(const void *handle)
+{
+    SpoofInstance found = {0};
+    if (!handle)
+        return found;
+
+    const void *key = instance_key(handle);
+    pthread_mutex_lock(&g_instances_lock);
+    for (const SpoofInstance *entry = g_instances; entry; entry = entry->next) {
+        if (entry->key == key) {
+            found = *entry;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_instances_lock);
+    return found;
+}
+
+static void log_patch(const VkPhysicalDeviceProperties *before, const VkPhysicalDeviceProperties *after)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static struct {
         char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
         uint32_t vendor, device, driver;
     } seen[8];
     static int seen_count;
-    const char *path = getenv(GPUSPOOF_ENV_PREFIX "LOG");
+    FILE *log = g_cfg.log;
     int i;
 
-    if (!path || !*path)
+    if (!log)
         return;
+    pthread_mutex_lock(&lock);
     /* 去重：同一份伪装结果只写一次，避免游戏每帧查询 properties 刷爆日志 */
     for (i = 0; i < seen_count; i++) {
         if (seen[i].vendor == after->vendorID && seen[i].device == after->deviceID &&
             seen[i].driver == after->driverVersion && !strcmp(seen[i].name, after->deviceName))
-            return;
+            goto unlock;
     }
     if (seen_count < (int)(sizeof(seen) / sizeof(seen[0]))) {
         str_copy(seen[seen_count].name, sizeof(seen[seen_count].name), after->deviceName);
@@ -363,12 +246,6 @@ static void log_patch(VkPhysicalDeviceProperties *before, const VkPhysicalDevice
         seen[seen_count].driver = after->driverVersion;
         seen_count++;
     }
-    if (!tried) {
-        tried = 1;
-        log = fopen(path, "a");
-    }
-    if (!log)
-        return;
     fprintf(log,
             "[gpuspoof] deviceName '%s' -> '%s' | vendorID 0x%04x -> 0x%04x | deviceID 0x%04x -> 0x%04x"
             " | driverVersion 0x%08x -> 0x%08x\n",
@@ -377,63 +254,50 @@ static void log_patch(VkPhysicalDeviceProperties *before, const VkPhysicalDevice
             before->deviceID, after->deviceID,
             before->driverVersion, after->driverVersion);
     fflush(log);
+unlock:
+    pthread_mutex_unlock(&lock);
 }
 
 static void patch_properties(VkPhysicalDeviceProperties *props)
 {
     VkPhysicalDeviceProperties before = *props;
 
-    config_load_once();
+    pthread_once(&g_cfg_once, load_config);
     if (!g_cfg.enabled)
         return;
-    if (g_cfg.has_name)
+    if (g_cfg.name[0])
         str_copy(props->deviceName, sizeof(props->deviceName), g_cfg.name);
-    if (g_cfg.has_vendor)
+    if (g_cfg.has_pci_ids) {
         props->vendorID = g_cfg.vendor_id;
-    if (g_cfg.has_device)
         props->deviceID = g_cfg.device_id;
+    }
     if (g_cfg.has_driver_version)
         props->driverVersion = g_cfg.driver_version;
     log_patch(&before, props);
 }
 
-static void patch_pnext_chain(void *pnext)
+static void patch_driver_properties(void *pnext)
 {
-    VkBaseOutStructure *s;
-
-    config_load_once();
-    if (!g_cfg.enabled)
+    if (!g_cfg.enabled || (!g_cfg.driver_name[0] && !g_cfg.driver_id))
         return;
-
-    for (s = (VkBaseOutStructure *)pnext; s; s = s->pNext) {
-        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES ||
-            s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
-            if (g_cfg.has_driver_id) {
-                if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
-                    ((VkPhysicalDeviceDriverProperties *)s)->driverID = (VkDriverId)g_cfg.driver_id;
-                } else {
-                    ((VkPhysicalDeviceVulkan12Properties *)s)->driverID = (VkDriverId)g_cfg.driver_id;
-                }
-            }
-            if (g_cfg.has_driver_name) {
-                if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
-                    VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)s;
-                    str_copy(d->driverName, sizeof(d->driverName), g_cfg.driver_name);
-                } else {
-                    VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)s;
-                    str_copy(d->driverName, sizeof(d->driverName), g_cfg.driver_name);
-                }
-            }
-            if (g_cfg.has_driver_info) {
-                if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
-                    VkPhysicalDeviceDriverProperties *d = (VkPhysicalDeviceDriverProperties *)s;
-                    str_copy(d->driverInfo, sizeof(d->driverInfo), g_cfg.driver_info);
-                } else {
-                    VkPhysicalDeviceVulkan12Properties *d = (VkPhysicalDeviceVulkan12Properties *)s;
-                    str_copy(d->driverInfo, sizeof(d->driverInfo), g_cfg.driver_info);
-                }
-            }
+    for (VkBaseOutStructure *entry = pnext; entry; entry = entry->pNext) {
+        VkDriverId *id;
+        char *name;
+        if (entry->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
+            VkPhysicalDeviceDriverProperties *properties = (VkPhysicalDeviceDriverProperties *)entry;
+            id = &properties->driverID;
+            name = properties->driverName;
+        } else if (entry->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES) {
+            VkPhysicalDeviceVulkan12Properties *properties = (VkPhysicalDeviceVulkan12Properties *)entry;
+            id = &properties->driverID;
+            name = properties->driverName;
+        } else {
+            continue;
         }
+        if (g_cfg.driver_id)
+            *id = g_cfg.driver_id;
+        if (g_cfg.driver_name[0])
+            str_copy(name, VK_MAX_DRIVER_NAME_SIZE, g_cfg.driver_name);
     }
 }
 
@@ -442,129 +306,116 @@ static VKAPI_ATTR VkResult VKAPI_CALL spoof_CreateInstance(const VkInstanceCreat
                                                           VkInstance *out)
 {
     VkLayerInstanceCreateInfo *lci = (VkLayerInstanceCreateInfo *)ci->pNext;
-    PFN_vkCreateInstance next_create;
-    PFN_vkGetInstanceProcAddr next_gipa;
-    VkResult res;
 
     while (lci && !(lci->sType == VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO &&
                     lci->function == VK_LAYER_LINK_INFO)) {
         lci = (VkLayerInstanceCreateInfo *)lci->pNext;
     }
-    if (!lci) {
-        /* 没拿到 loader 链，直接走系统 loader 兜底（正常不会走到） */
+    if (!lci || !lci->u.pLayerInfo)
         return VK_ERROR_INITIALIZATION_FAILED;
-    }
 
-    next_gipa = lci->u.pLayerInfo->pfnNextGetInstanceProcAddr;
-    lci->u.pLayerInfo = lci->u.pLayerInfo->pNext;
-
-    next_create = (PFN_vkCreateInstance)next_gipa(NULL, "vkCreateInstance");
+    const VkLayerInstanceLink *link = lci->u.pLayerInfo;
+    PFN_vkGetInstanceProcAddr next_gipa = link->pfnNextGetInstanceProcAddr;
+    PFN_GetPhysicalDeviceProcAddr next_pdpa = link->pfnNextGetPhysicalDeviceProcAddr;
+    PFN_vkCreateInstance next_create = (PFN_vkCreateInstance)next_gipa(NULL, "vkCreateInstance");
     if (!next_create)
         return VK_ERROR_INITIALIZATION_FAILED;
 
-    res = next_create(ci, alloc, out);
-    if (res == VK_SUCCESS && g_instance_count < GPUSPOOF_MAX_INSTANCES) {
-        SpoofInstance *si = &g_instances[g_instance_count++];
-        si->instance = *out;
-        si->next_gipa = next_gipa;
-        si->next_gdpa = (PFN_vkGetDeviceProcAddr)next_gipa(*out, "vkGetDeviceProcAddr");
+    SpoofInstance *entry = malloc(sizeof(*entry));
+    if (!entry)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+    lci->u.pLayerInfo = link->pNext;
+    VkResult res = next_create(ci, alloc, out);
+    if (res != VK_SUCCESS) {
+        free(entry);
+        return res;
     }
-    return res;
+
+    entry->key = instance_key(*out);
+    entry->instance = *out;
+    entry->next_gipa = next_gipa;
+    entry->next_pdpa = next_pdpa;
+    pthread_mutex_lock(&g_instances_lock);
+    entry->next = g_instances;
+    g_instances = entry;
+    pthread_mutex_unlock(&g_instances_lock);
+    return VK_SUCCESS;
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL spoof_EnumeratePhysicalDevices(VkInstance instance,
-                                                                   uint32_t *count,
-                                                                   VkPhysicalDevice *devices)
+static VKAPI_ATTR void VKAPI_CALL spoof_DestroyInstance(VkInstance instance,
+                                                       const VkAllocationCallbacks *alloc)
 {
-    SpoofInstance *si = find_instance(instance);
-    PFN_vkEnumeratePhysicalDevices next;
-    VkResult res;
-    uint32_t i;
+    if (!instance)
+        return;
 
-    if (!si || !si->next_gipa)
-        return VK_ERROR_INITIALIZATION_FAILED;
-    next = (PFN_vkEnumeratePhysicalDevices)si->next_gipa(instance, "vkEnumeratePhysicalDevices");
-    if (!next)
-        return VK_ERROR_INITIALIZATION_FAILED;
+    const void *key = instance_key(instance);
+    pthread_mutex_lock(&g_instances_lock);
+    SpoofInstance **slot = &g_instances;
+    while (*slot && (*slot)->key != key)
+        slot = &(*slot)->next;
+    SpoofInstance *entry = *slot;
+    if (entry)
+        *slot = entry->next;
+    pthread_mutex_unlock(&g_instances_lock);
 
-    res = next(instance, count, devices);
-    if ((res == VK_SUCCESS) && devices) {
-        for (i = 0; i < *count && g_physdev_count < GPUSPOOF_MAX_PHYSDEVS; i++) {
-            g_physdevs[g_physdev_count].pd = devices[i];
-            g_physdevs[g_physdev_count].instance = instance;
-            g_physdev_count++;
-        }
-    }
-    return res;
+    if (!entry)
+        return;
+    PFN_vkDestroyInstance next = (PFN_vkDestroyInstance)entry->next_gipa(instance, "vkDestroyInstance");
+    free(entry);
+    if (next)
+        next(instance, alloc);
 }
 
 static VKAPI_ATTR void VKAPI_CALL spoof_GetPhysicalDeviceProperties(VkPhysicalDevice pd,
                                                                  VkPhysicalDeviceProperties *props)
 {
-    VkInstance instance = instance_for_pd(pd);
-    SpoofInstance *si = find_instance(instance);
-    PFN_vkGetPhysicalDeviceProperties next;
-
-    if (!si || !si->next_gipa)
+    SpoofInstance si = find_instance(pd);
+    if (!si.next_gipa)
         return;
-    next = (PFN_vkGetPhysicalDeviceProperties)si->next_gipa(instance, "vkGetPhysicalDeviceProperties");
+    PFN_vkGetPhysicalDeviceProperties next =
+        (PFN_vkGetPhysicalDeviceProperties)si.next_gipa(si.instance, "vkGetPhysicalDeviceProperties");
     if (!next)
         return;
     next(pd, props);
     patch_properties(props);
 }
 
-static VKAPI_ATTR void VKAPI_CALL spoof_GetPhysicalDeviceProperties2(VkPhysicalDevice pd,
-                                                                  VkPhysicalDeviceProperties2 *props)
+static void get_properties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *props, const char *name)
 {
-    VkInstance instance = instance_for_pd(pd);
-    SpoofInstance *si = find_instance(instance);
-    PFN_vkGetPhysicalDeviceProperties2 next2;
-    PFN_vkGetPhysicalDeviceProperties next1;
-
-    if (!si || !si->next_gipa)
+    SpoofInstance si = find_instance(pd);
+    if (!si.next_gipa)
         return;
-    next2 = (PFN_vkGetPhysicalDeviceProperties2)si->next_gipa(instance, "vkGetPhysicalDeviceProperties2");
+    PFN_vkGetPhysicalDeviceProperties2 next2 =
+        (PFN_vkGetPhysicalDeviceProperties2)si.next_gipa(si.instance, name);
     if (next2) {
         next2(pd, props);
     } else {
-        next1 = (PFN_vkGetPhysicalDeviceProperties)si->next_gipa(instance, "vkGetPhysicalDeviceProperties");
+        PFN_vkGetPhysicalDeviceProperties next1 =
+            (PFN_vkGetPhysicalDeviceProperties)si.next_gipa(si.instance, "vkGetPhysicalDeviceProperties");
         if (!next1)
             return;
         next1(pd, &props->properties);
     }
     patch_properties(&props->properties);
-    patch_pnext_chain(props->pNext);
+    patch_driver_properties(props->pNext);
+}
+
+static VKAPI_ATTR void VKAPI_CALL spoof_GetPhysicalDeviceProperties2(VkPhysicalDevice pd,
+                                                                  VkPhysicalDeviceProperties2 *props)
+{
+    get_properties2(pd, props, "vkGetPhysicalDeviceProperties2");
 }
 
 static VKAPI_ATTR void VKAPI_CALL spoof_GetPhysicalDeviceProperties2KHR(VkPhysicalDevice pd,
                                                                      VkPhysicalDeviceProperties2 *props)
 {
-    spoof_GetPhysicalDeviceProperties2(pd, props);
-}
-
-/* 故意不导出：协商里 pfnGetDeviceProcAddr 必须 NULL，这个实现只用于调试 */
-__attribute__((unused))
-static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetDeviceProcAddr(VkDevice device,
-                                                                      const char *name)
-{
-    int i;
-    if (!name)
-        return NULL;
-    for (i = 0; i < g_instance_count; i++) {
-        if (g_instances[i].next_gdpa)
-            return g_instances[i].next_gdpa(device, name);
-    }
-    return NULL;
+    get_properties2(pd, props, "vkGetPhysicalDeviceProperties2KHR");
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetPhysicalDeviceProcAddr(VkInstance instance,
                                                                              const char *name)
 {
-    SpoofInstance *si = find_instance(instance);
-    PFN_GetPhysicalDeviceProcAddr next_pdpa = NULL;
-    PFN_vkVoidFunction res;
-
     if (!name)
         return NULL;
 
@@ -575,23 +426,13 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetPhysicalDeviceProcAddr(
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2KHR"))
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties2KHR;
 
-    if (!si || !si->next_gipa)
-        return NULL;
-    next_pdpa = (PFN_GetPhysicalDeviceProcAddr)si->next_gipa(instance, "vkGetPhysicalDeviceProcAddr");
-    if (next_pdpa) {
-        res = next_pdpa(instance, name);
-        if (res)
-            return res;
-    }
-    return si->next_gipa(instance, name);
+    SpoofInstance si = find_instance(instance);
+    return si.next_pdpa ? si.next_pdpa(instance, name) : NULL;
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetInstanceProcAddr(VkInstance instance,
                                                                        const char *name)
 {
-    SpoofInstance *si;
-    PFN_vkGetInstanceProcAddr next_gipa;
-
     if (!name)
         return NULL;
 
@@ -599,8 +440,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetInstanceProcAddr(VkInst
         return (PFN_vkVoidFunction)spoof_GetInstanceProcAddr;
     if (!strcmp(name, "vkCreateInstance"))
         return (PFN_vkVoidFunction)spoof_CreateInstance;
-    if (!strcmp(name, "vkEnumeratePhysicalDevices"))
-        return (PFN_vkVoidFunction)spoof_EnumeratePhysicalDevices;
+    if (!strcmp(name, "vkDestroyInstance"))
+        return (PFN_vkVoidFunction)spoof_DestroyInstance;
+    if (!strcmp(name, "vk_layerGetPhysicalDeviceProcAddr"))
+        return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProcAddr;
     if (!strcmp(name, "vkGetPhysicalDeviceProperties"))
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties;
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2"))
@@ -608,15 +451,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetInstanceProcAddr(VkInst
     if (!strcmp(name, "vkGetPhysicalDeviceProperties2KHR"))
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties2KHR;
 
-    if (instance) {
-        si = find_instance(instance);
-        next_gipa = si ? si->next_gipa : NULL;
-    } else {
-        /* instance 为空时要拿到 loader 链的下一层：用任意已建实例的 gipa，
-           否则退回 dlsym 系统 loader（仅用于 vkCreateInstance 之前的查询）。 */
-        next_gipa = g_instance_count > 0 ? g_instances[0].next_gipa : NULL;
-    }
-    return next_gipa ? next_gipa(instance, name) : NULL;
+    SpoofInstance si = find_instance(instance);
+    return si.next_gipa ? si.next_gipa(instance, name) : NULL;
 }
 
 VK_LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL

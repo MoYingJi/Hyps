@@ -10,6 +10,38 @@ source "$SCRIPT_DIR/core/lifecycle.sh"
 #shellcheck source=../utils/wine.sh
 source "$SCRIPT_DIR/utils/wine.sh"
 
+declare -ga _GPU_PRESET_KEYS=()
+declare -gA _GPU_PRESETS=()
+
+_gpu_preset_declare() {
+    local key="$1"
+    _GPU_PRESET_KEYS+=("$key")
+    _GPU_PRESETS["$key.name"]="$2"
+    _GPU_PRESETS["$key.vendor_id"]="$3"
+    _GPU_PRESETS["$key.device_id"]="$4"
+}
+
+#                   预设键        设备名                                  厂商 ID  设备 ID
+_gpu_preset_declare rtx-4090      "NVIDIA GeForce RTX 4090"               0x10de   0x2684
+_gpu_preset_declare rtx-5090      "NVIDIA GeForce RTX 5090"               0x10de   0x2b85
+_gpu_preset_declare rtx-4070m     "NVIDIA GeForce RTX 4070 Laptop GPU"    0x10de   0x2860
+_gpu_preset_declare rx-7900-xtx   "AMD Radeon RX 7900 XTX"                0x1002   0x744c
+_gpu_preset_declare arc-a770      "Intel(R) Arc(TM) A770 Graphics"        0x8086   0x56a0
+
+gpu_preset_choices() {
+    local IFS=,
+    printf '%s' "${_GPU_PRESET_KEYS[*]}"
+}
+
+gpu_preset_read() {
+    local -n _gpu_preset_out="$2"
+    _gpu_preset_out=()
+    [[ -n "${_GPU_PRESETS[$1.name]+exists}" ]] || return 1
+    _gpu_preset_out["name"]="${_GPU_PRESETS[$1.name]}"
+    _gpu_preset_out["vendor_id"]="${_GPU_PRESETS[$1.vendor_id]}"
+    _gpu_preset_out["device_id"]="${_GPU_PRESETS[$1.device_id]}"
+}
+
 # NVAPI 由 dxvk-nvapi 提供，D3D11 与 D3D12 都会用到
 # 历史配置根 nvapi.* 已迁移到 dxvk.nvapi.*
 config_declare_namespace dxvk.nvapi.drs string --description "NVAPI DRS 设置，成员名对应驱动设置名"
@@ -20,6 +52,10 @@ config_declare dxvk.nvapi.gpu_arch string
 # dxvk.config 成员名直接对应 dxvk.conf 的键，聚合到 DXVK_CONFIG
 config_declare_namespace dxvk.config string --description "DXVK 配置项，成员名对应 dxvk.conf 的键，如 dxgi.customDeviceDesc"
 config_declare dxvk.config.file path --description "dxvk.conf 文件路径，接受宿主路径，运行时转为 Wine Z: 路径"
+config_declare dxvk.gpu_identity.dxgi.preset enum --in game-instance \
+    --choices "$(gpu_preset_choices)" --description "DXVK 的 DXGI 报告的显卡身份预设"
+config_declare dxvk.gpu_identity.d3d9.preset enum --in game-instance \
+    --choices "$(gpu_preset_choices)" --description "DXVK 的 D3D9 报告的显卡身份预设"
 env_declare DXVK_CONFIG string
 
 declare -gA _DXVK_OPTION_LINES=() _DXVK_OPTION_SOURCES=() _DXVK_OPTION_CONFLICTS=()
@@ -73,6 +109,21 @@ _dxvk_config_has_user_option() {
     [[ "$1" != file ]] && config_has "dxvk.config.$1"
 }
 
+_dxvk_gpu_identity_read() {
+    local api="$1" preset key="dxvk.gpu_identity.$1.preset"
+    [[ "$api" == dxgi || "$api" == d3d9 ]] || return 1
+    config_has "$key" || return 1
+    config_read "$key" preset || return $?
+    local -A identity=()
+    gpu_preset_read "$preset" identity || return $?
+
+    local -n _dxvk_gpu_identity_out="$2"
+    _dxvk_gpu_identity_out=()
+    _dxvk_gpu_identity_out["customVendorId"]="${identity[vendor_id]#0x}"
+    _dxvk_gpu_identity_out["customDeviceId"]="${identity[device_id]#0x}"
+    _dxvk_gpu_identity_out["customDeviceDesc"]="${identity[name]}"
+}
+
 _dxvk_config_has_input_override() {
     if [[ "$_ENV_INPUT_READY" == true ]]; then
         [[ -n "${ENV_INPUT[DXVK_CONFIG]+exists}" ]]
@@ -103,9 +154,17 @@ _dxvk_config_registration_result() {
 
     local _dxvk_result_key=env.DXVK_CONFIG _dxvk_result_source _dxvk_result_value
     if ! config_has "$_dxvk_result_key"; then
-        _dxvk_config_has_user_option "$1" || return 0
-        _dxvk_result_key="dxvk.config.$1"
-        config_read "$_dxvk_result_key" _dxvk_result_value || return $?
+        if _dxvk_config_has_user_option "$1"; then
+            _dxvk_result_key="dxvk.config.$1"
+            config_read "$_dxvk_result_key" _dxvk_result_value || return $?
+        else
+            local _dxvk_result_api="${1%%.*}" _dxvk_result_option="${1#*.}"
+            local -A _dxvk_result_identity=()
+            _dxvk_gpu_identity_read "$_dxvk_result_api" _dxvk_result_identity || return 0
+            [[ -n "${_dxvk_result_identity[$_dxvk_result_option]+exists}" ]] || return 0
+            _dxvk_result_key="dxvk.gpu_identity.$_dxvk_result_api.preset"
+            _dxvk_result_value="${_dxvk_result_identity[$_dxvk_result_option]}"
+        fi
         _dxvk_result_out["value"]="$_dxvk_result_value"
     fi
     config_source "$_dxvk_result_key" _dxvk_result_source || return $?
@@ -137,8 +196,8 @@ dxvk_config_add_option() {
 
 # 汇总用户配置与功能登记，显式环境变量优先于汇总结果
 dxvk_config_finalize() {
-    local key option value line source="" registered_source=""
-    local -A options=()
+    local key option value line api field preset_used source="" registered_source=""
+    local -A options=() preset_options=()
     while IFS= read -r key; do
         [[ "$key" == dxvk.config.* ]] || continue
         [[ "$key" != dxvk.config.file ]] || continue
@@ -153,10 +212,23 @@ dxvk_config_finalize() {
         return 0
     fi
 
-    for option in "${!_DXVK_OPTION_LINES[@]}"; do
-        if _dxvk_config_has_user_option "$option"; then
-            continue
+    for api in dxgi d3d9; do
+        _dxvk_gpu_identity_read "$api" preset_options || continue
+        preset_used=false
+        for field in "${!preset_options[@]}"; do
+            option="$api.$field"
+            [[ -z "${options[$option]+exists}" ]] || continue
+            _dxvk_config_option_line "$option" "${preset_options[$field]}" line
+            options["$option"]="$line"
+            preset_used=true
+        done
+        if [[ "$preset_used" == true ]]; then
+            source+="${source:+、}dxvk.gpu_identity.$api.preset"
         fi
+    done
+
+    for option in "${!_DXVK_OPTION_LINES[@]}"; do
+        [[ -z "${options[$option]+exists}" ]] || continue
         [[ -z "${_DXVK_OPTION_CONFLICTS[$option]+exists}" ]] ||
             die 1 dxvk-config "选项 '$option' 的同级来源冲突：${_DXVK_OPTION_CONFLICTS[$option]}"
         options["$option"]="${_DXVK_OPTION_LINES[$option]}"

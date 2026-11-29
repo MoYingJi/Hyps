@@ -117,9 +117,18 @@ local pid="$!"
 
 动态目标可用 `environment_register_provider <函数>`，解析时通过 `environment_offer` 提供与 `env_bind` 相同的候选；跨变量规则用 `environment_register_finalizer <函数>`。两者也必须无环境导出或激活副作用。
 
-功能可在 `load_config` 中调用 `dxvk_config_add_option <键> <值> [来源 [结果变量]]`。已导出的 `DXVK_CONFIG` 和显式 `env.DXVK_CONFIG` 按整串覆盖，显式空值也算覆盖。用户的 `dxvk.config.*` 按同名键覆盖功能登记。功能登记汇总到 `DXVK_CONFIG`，DXVK 读取时以内联同名键覆盖配置文件中的值。配置文件由 `dxvk.config.file` 或 `DXVK_CONFIG_FILE` 选择。
+在游戏配置中，可分别为 DXVK 的 DXGI 和 D3D9 指定报告的显卡身份。预设和 Vulkan 的 `features.gpu_spoof.preset` 共用型号表，可选值用 `_Hyps config schema` 查看。每个预设为对应 API 设置设备名称和 PCI ID，物理 GPU 选择仍由图形后端和应用决定。
 
-结果变量为调用方声明的关联数组。`status=registered` 表示当前已登记为候选，`status=shadowed` 表示当前有更高优先级的设置，`key` 和 `source` 给出覆盖的键和来源。同名 `dxvk.config.*` 覆盖还会提供 `value`。两种状态均会登记候选并返回成功。环境解析时会根据最新配置重新检查覆盖，并处理实际生效的同级冲突。
+```ini
+dxvk.gpu_identity.dxgi.preset = "rtx-5090"
+#dxvk.gpu_identity.d3d9.preset = "rtx-5090"
+```
+
+部分游戏还会通过 DXVK-NVAPI 检查 GPU 架构来决定是否开放 DLSS 多帧生成。这类游戏可能需要单独设置 `dxvk.nvapi.gpu_arch = "GB200"`，也可以与身份预设搭配。该配置覆盖 NVAPI 报告的架构。多帧生成是否可用仍取决于游戏、运行器、驱动和 NGX。
+
+功能可在 `load_config` 中调用 `dxvk_config_add_option <键> <值> [来源 [结果变量]]`。已导出的 `DXVK_CONFIG` 和显式 `env.DXVK_CONFIG` 按整串覆盖，显式空值也算覆盖。其余选项按同名键决定优先级，从高到低为显式 `dxvk.config.*`、对应 API 的身份预设、功能登记。Hyps 将这些选项汇总到 `DXVK_CONFIG`，DXVK 读取时以内联同名键覆盖配置文件中的值。配置文件由 `dxvk.config.file` 或 `DXVK_CONFIG_FILE` 选择。
+
+结果变量为调用方声明的关联数组。`status=registered` 表示当前已登记为候选，`status=shadowed` 表示当前有更高优先级的设置，`key` 和 `source` 给出覆盖的键和来源。显式 `dxvk.config.*` 或身份预设覆盖单个选项时还会提供 `value`。两种状态均会登记候选并返回成功。环境解析时会根据最新配置重新检查覆盖，并处理实际生效的同级冲突。
 
 `env.VK_INSTANCE_LAYERS` 接受冒号分隔的字符串或数组。Hyps 按环境优先级选定基础列表。功能可在 `load_config` 中调用 `vulkan_layer_add <层名>`，Hyps 会按登记顺序追加列表中尚未存在的层名。
 

@@ -16,29 +16,11 @@ GPU_SPOOF_TOOL="$PROJECT_ROOT/tools/gpu-spoof"
 GPU_SPOOF_LIBRARY="libVkLayer_gpuspoof.so"
 GPU_SPOOF_LAYER_NAME="VkLayer_gpuspoof"
 
-declare -ga GPU_SPOOF_PRESET_KEYS=()
-declare -gA GPU_SPOOF_PRESETS=()
-
-feat_gpu_spoof_declare_preset() {
-    local key="$1" name="$2" vendor_id="$3" device_id="$4"
-    GPU_SPOOF_PRESET_KEYS+=("$key")
-    GPU_SPOOF_PRESETS["$key.name"]="$name"
-    GPU_SPOOF_PRESETS["$key.vendor_id"]="$vendor_id"
-    GPU_SPOOF_PRESETS["$key.device_id"]="$device_id"
-}
-
-#                             预设键        设备名                                  厂商 ID  设备 ID
-feat_gpu_spoof_declare_preset rtx-4090      "NVIDIA GeForce RTX 4090"               0x10de   0x2684
-feat_gpu_spoof_declare_preset rtx-5090      "NVIDIA GeForce RTX 5090"               0x10de   0x2b85
-feat_gpu_spoof_declare_preset rtx-4070m     "NVIDIA GeForce RTX 4070 Laptop GPU"    0x10de   0x2860
-feat_gpu_spoof_declare_preset rx-7900-xtx   "AMD Radeon RX 7900 XTX"                0x1002   0x744c
-feat_gpu_spoof_declare_preset arc-a770      "Intel(R) Arc(TM) A770 Graphics"        0x8086   0x56a0
-
 config_declare features.gpu_spoof.enabled bool --in game-instance --default false \
     --validate feat_gpu_spoof_validate_enabled \
     --description "伪装 Vulkan 游戏看到的显卡"
 config_declare features.gpu_spoof.preset enum --in game-instance --when features.gpu_spoof.enabled \
-    --choices "$(IFS=,; printf '%s' "${GPU_SPOOF_PRESET_KEYS[*]}")" --description "可选的显卡型号预设"
+    --choices "$(gpu_preset_choices)" --description "可选的显卡型号预设"
 config_declare features.gpu_spoof.name string --in game-instance --when features.gpu_spoof.enabled \
     --validate feat_gpu_spoof_validate_name --description "设备名，覆盖预设中的名称"
 config_declare features.gpu_spoof.vendor_id string --in game-instance --when features.gpu_spoof.enabled \
@@ -191,11 +173,13 @@ feat_gpu_spoof_load_config() {
 
     local preset name="" vendor_id="" device_id="" driver_name driver_id driver_version process_list log_target identity
     local -a processes=()
+    local -A preset_identity=()
     config_read features.gpu_spoof.preset preset
     if [[ -n "$preset" ]]; then
-        name="${GPU_SPOOF_PRESETS[$preset.name]}"
-        vendor_id="${GPU_SPOOF_PRESETS[$preset.vendor_id]}"
-        device_id="${GPU_SPOOF_PRESETS[$preset.device_id]}"
+        gpu_preset_read "$preset" preset_identity || return $?
+        name="${preset_identity[name]}"
+        vendor_id="${preset_identity[vendor_id]}"
+        device_id="${preset_identity[device_id]}"
     fi
     if config_has features.gpu_spoof.name; then
         config_read features.gpu_spoof.name name

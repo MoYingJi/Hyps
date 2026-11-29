@@ -77,6 +77,8 @@ config_declare plugin.limits.special.count uint --default 1
 
 ## 环境与构建设置
 
+### 环境变量
+
 ```bash
 #shellcheck source=../environment.sh
 source "$SCRIPT_DIR/environment.sh"
@@ -117,24 +119,13 @@ local pid="$!"
 
 动态目标可用 `environment_register_provider <函数>`，解析时通过 `environment_offer` 提供与 `env_bind` 相同的候选；跨变量规则用 `environment_register_finalizer <函数>`。两者也必须无环境导出或激活副作用。
 
-在游戏配置中，可分别为 DXVK 的 DXGI 和 D3D9 指定报告的显卡身份。预设和 Vulkan 的 `features.gpu_spoof.preset` 共用型号表，可选值用 `_Hyps config schema` 查看。每个预设为对应 API 设置设备名称和 PCI ID，物理 GPU 选择仍由图形后端和应用决定。
-
-```ini
-dxvk.gpu_identity.dxgi.preset = "rtx-5090"
-#dxvk.gpu_identity.d3d9.preset = "rtx-5090"
-```
-
-部分游戏还会通过 DXVK-NVAPI 检查 GPU 架构来决定是否开放 DLSS 多帧生成。这类游戏可能需要单独设置 `dxvk.nvapi.gpu_arch = "GB200"`，也可以与身份预设搭配。该配置覆盖 NVAPI 报告的架构。多帧生成是否可用仍取决于游戏、运行器、驱动和 NGX。
-
-功能可在 `load_config` 中调用 `dxvk_config_add_option <键> <值> [来源 [结果变量]]`。已导出的 `DXVK_CONFIG` 和显式 `env.DXVK_CONFIG` 按整串覆盖，显式空值也算覆盖。其余选项按同名键决定优先级，从高到低为显式 `dxvk.config.*`、对应 API 的身份预设、功能登记。Hyps 将这些选项汇总到 `DXVK_CONFIG`，DXVK 读取时以内联同名键覆盖配置文件中的值。配置文件由 `dxvk.config.file` 或 `DXVK_CONFIG_FILE` 选择。
-
-结果变量为调用方声明的关联数组。`status=registered` 表示当前已登记为候选，`status=shadowed` 表示当前有更高优先级的设置，`key` 和 `source` 给出覆盖的键和来源。显式 `dxvk.config.*` 或身份预设覆盖单个选项时还会提供 `value`。两种状态均会登记候选并返回成功。环境解析时会根据最新配置重新检查覆盖，并处理实际生效的同级冲突。
-
 `env.VK_INSTANCE_LAYERS` 接受冒号分隔的字符串或数组。Hyps 按环境优先级选定基础列表。功能可在 `load_config` 中调用 `vulkan_layer_add <层名>`，Hyps 会按登记顺序追加列表中尚未存在的层名。
 
 runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按最终优先级统一，同级冲突或最终为空时报错。预设的兜底 ID 应写 `game.umu_id = "umu-default"`，以供游戏覆盖；`env.UMU_ID` 表达优先级更高的环境覆盖。`LD_PRELOAD` 由 Launch Plan 独占管理。
 
-构建配置由 `config/build.sh` 独立处理，在 `load_config` 通过 `build_read_args` 按以下优先级生成参数数组：
+### 构建设置
+
+构建配置由 `config/build.sh` 独立处理，在 `load_config` 通过 `build_read_args` 按下表的优先级生成参数数组。
 
 | 内部结果 | 环境覆盖，从高到低 | 配置与默认值 |
 | --- | --- | --- |
@@ -150,3 +141,24 @@ runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按
 MinGW 构建只接受 `HYPS_MINGW_CC`、`HYPS_MINGW_CFLAGS` 环境覆盖，不继承宿主的 `CC`、`CFLAGS`。
 
 ToolSpec 的编译器结果也使用数组，执行、缓存指纹和编译数据库均保留完整编译器命令及参数。`development/gen-compile-db.sh` 使用相同的环境覆盖优先级和解析规则，不读取配置文件，未设置的 flags 默认使用 `-Wall -Wextra`。
+
+## DXVK 与 NVAPI
+
+### 显卡身份
+
+在游戏配置中为 DXGI 和 D3D9 分别选用共享图形模块管理的型号预设。预设覆盖对应 API 报告的名称和 PCI ID。可用型号通过 `_Hyps config schema` 查看。物理 GPU 仍由图形后端和应用选择。 [共享图形模块](../lib/shared/graphics_env.sh)
+
+```ini
+dxvk.gpu_identity.dxgi.preset = "rtx-5090"
+#dxvk.gpu_identity.d3d9.preset = "rtx-5090"
+```
+
+### DLSS 多帧生成
+
+部分游戏可能还需设置 `dxvk.nvapi.gpu_arch = "GB200"`，让 NVAPI 报告 Blackwell 架构。多帧生成是否可用仍取决于游戏、运行器、驱动和 NGX。
+
+### 覆盖顺序
+
+优先级从高到低为 **已导出的 `DXVK_CONFIG` > `env.DXVK_CONFIG` > `dxvk.config.*` > 对应 API 的身份预设 > 功能登记**。前两项整串覆盖，空值也算覆盖，其余按同名键覆盖。内联选项优先于配置文件中的同名值。文件可用 `dxvk.config.file` 或 `DXVK_CONFIG_FILE` 指定。
+
+功能在 `load_config` 调用 `dxvk_config_add_option <键> <值> [来源 [结果变量]]`。结果写入调用方提供的关联数组。`status` 为 `registered` 或 `shadowed`，被覆盖时可读取 `key`、`source`，单项覆盖还提供 `value`。两种状态均成功登记候选，环境解析时按最新配置处理覆盖和实际生效的同级冲突。

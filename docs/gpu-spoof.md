@@ -15,7 +15,7 @@ features.gpu_spoof.proc = ["Game.exe"]
 features.gpu_spoof.name = "NVIDIA GeForce RTX 4090"
 ```
 
-需要整组设备身份时，设置 `features.gpu_spoof.preset`。预设提供设备名和一对 PCI ID，显式填写的 `name` 或一对 PCI ID 优先。启用后须至少提供预设、设备名、一对 PCI ID 或一个驱动字段。
+需要整组设备身份时，用 `features.gpu_spoof.preset` 选用共享图形模块维护的型号。预设提供设备名和一对 PCI ID，显式填写的 `name` 或一对 PCI ID 优先。启用后须至少提供预设、设备名、一对 PCI ID 或一个驱动字段。
 
 ## 配置项
 
@@ -43,7 +43,7 @@ features.gpu_spoof.name = "NVIDIA GeForce RTX 4090"
 - 清单写入 `${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d`。共享模块把层名合入 `VK_INSTANCE_LAYERS`。
 - Hyps 在每次启用时把解析好的身份、进程列表和日志目标作为内部环境变量传给层。`GPUSPOOF_PROC` 用换行分隔，两个 PCI ID 统一成带 `0x` 前缀的四位十六进制，驱动 ID 和版本使用十进制。身份字段为空时保留驱动原值，进程列表为空时保持透传。
 - `GPUSPOOF_LOG` 接受 `stdout`、`stderr` 或绝对文件路径，空值关闭日志。
-- 开启 `dxvk_report_real` 时，宿主 `vulkaninfo` 必须只看到一张带有效 PCI ID 的 GPU，软件 CPU 渲染器从候选中排除。缺少探测工具、探测失败或结果有歧义时保留用户的 DXVK 设置。显式 DXVK 选项和 [DXVK 身份预设](CONFIGURATION.md#环境与构建设置) 优先于自动补偿。
+- 开启 `dxvk_report_real` 时，宿主 `vulkaninfo` 必须只看到一张带有效 PCI ID 的 GPU，软件 CPU 渲染器从候选中排除。缺少探测工具、探测失败或结果有歧义时保留用户的 DXVK 设置。显式 DXVK 选项和 [DXVK 身份预设](CONFIGURATION.md#显卡身份) 优先于自动补偿。
 
 ## 验证
 

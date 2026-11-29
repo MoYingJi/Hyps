@@ -37,15 +37,16 @@ game_fs_resolve_paths() {
     config_read game.install_dir config_install
     config_read game.cwd config_cwd
 
+    # game.exe / game.install_dir / game.cwd 为 path 类型，读取时已规范化
     if [ -n "$config_exe" ]; then
-        exe="$(realpath -m -- "$config_exe")"
+        exe="$config_exe"
         [ -f "$exe" ] || {
             log_error game-fs "game.exe 不存在: '$exe'"
             return 1
         }
     fi
     if [ -n "$config_install" ]; then
-        install="$(realpath -m -- "$config_install")"
+        install="$config_install"
         [ -d "$install" ] || {
             log_error game-fs "game.install_dir 不存在: '$install'"
             return 1
@@ -147,7 +148,8 @@ game_fs_resolve_paths() {
                 return 1
                 ;;
         esac
-        if [ "$(type -t game_install_dir)" = "function" ]; then
+        # 普通查询不额外校验 install 派生结果，避免多一次 realpath
+        if log_should_output DEBUG && [ "$(type -t game_install_dir)" = "function" ]; then
             round="$(game_install_dir "$exe")" || round=""
             if [ -n "$round" ]; then
                 round="$(realpath -m -- "$round")"
@@ -162,7 +164,7 @@ game_fs_resolve_paths() {
     [ -n "$install" ] && GAME_FS[install_ok]=1
 
     if [ -n "$config_cwd" ]; then
-        cwd="$(realpath -m -- "$config_cwd")"
+        cwd="$config_cwd"
         [ -d "$cwd" ] || {
             log_error game-fs "game.cwd 不是目录: '$cwd'"
             return 1

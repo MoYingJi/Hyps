@@ -1,35 +1,22 @@
 #!/usr/bin/bash
 
 # 生成 compile_commands.json
-# 实际运行时不用这个, 仅用于 LSP
+# 只用于 clangd, 不参与实际构建
+# 为了让编辑器结果稳定可预测, 不读取 compile.* 配置或 HYPS_* / CC / CFLAGS 环境变量
+# 编译器按 ToolSpec 的工具链固定, flags 固定为 -Wall -Wextra
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-#shellcheck source=../lib/utils/array.sh
-source "$ROOT/lib/utils/array.sh"
-
-load_env_args() {
-    local output_name="$1" default_value="$2"
-    shift 2
-    local input_source status=0
-    read_env_args "$output_name" input_source "$@" || status=$?
-    case "$status" in
-        0) ;;
-        1) parse_args "$default_value" "$output_name" ;;
-        *)
-            echo "环境变量 '$input_source' 格式无效，请使用 args 字符串或 Bash 索引数组" >&2
-            return 1
-            ;;
-    esac
-}
-
-load_env_args BUILD_CC gcc HYPS_CC CC || exit 1
-load_env_args BUILD_CFLAGS '-Wall -Wextra' HYPS_CFLAGS CFLAGS || exit 1
-load_env_args BUILD_MINGW_CC x86_64-w64-mingw32-gcc HYPS_MINGW_CC || exit 1
-load_env_args BUILD_MINGW_CFLAGS '-Wall -Wextra' HYPS_MINGW_CFLAGS || exit 1
-
 TEMP="$(mktemp --suffix=.jsonl)"
 OUTPUT="${2:-$ROOT/compile_commands.json}"
+
+# 固定编译器与基础 flags, 不跟随用户构建配置
+# shellcheck disable=SC2034 # 通过 resolve_cc 与 toolspec_resolve 的 nameref 读取
+DB_CC=(gcc)
+# shellcheck disable=SC2034
+DB_MINGW_CC=(x86_64-w64-mingw32-gcc)
+# shellcheck disable=SC2034
+DB_CFLAGS=(-Wall -Wextra)
 
 command -v jq >/dev/null 2>&1 || { echo "jq 未安装" >&2; exit 1; }
 
@@ -50,8 +37,8 @@ resolve_cc() {
     }
 }
 
-resolve_cc BUILD_CC || exit 1
-resolve_cc BUILD_MINGW_CC || exit 1
+resolve_cc DB_CC || exit 1
+resolve_cc DB_MINGW_CC || exit 1
 
 record_compile() {
     local dir="$1"; shift
@@ -76,11 +63,9 @@ for spec in "$ROOT"/tools/*/toolspec.sh; do
     toolspec_load "$dir"
 
     if [[ "$TOOLSPEC_TOOLCHAIN" == mingw ]]; then
-        cc_name=BUILD_MINGW_CC
-        flags_name=BUILD_MINGW_CFLAGS
+        cc_name=DB_MINGW_CC
     else
-        cc_name=BUILD_CC
-        flags_name=BUILD_CFLAGS
+        cc_name=DB_CC
     fi
 
     backends=()
@@ -92,7 +77,7 @@ for spec in "$ROOT"/tools/*/toolspec.sh; do
         fi
     done
 
-    toolspec_resolve "$cc_name" "$flags_name" "${backends[@]}" || exit 1
+    toolspec_resolve "$cc_name" DB_CFLAGS "${backends[@]}" || exit 1
     for src in "${TOOLSPEC_RESULT_SOURCES[@]}"; do
         record_compile \
             "$dir" \

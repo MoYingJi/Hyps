@@ -92,8 +92,11 @@ _game_list_collect() {
     local display install size_text="-" version_text="-" config_install=""
     display="$(game_meta_display_name 2>/dev/null)" || display="$game_name"
 
-    config_read game.install_dir config_install 2>/dev/null || true
-    install="${GAME_FS[install_dir]:-$config_install}"
+    install="${GAME_FS[install_dir]:-}"
+    if [ -z "$install" ]; then
+        config_read game.install_dir config_install 2>/dev/null || true
+        install="$config_install"
+    fi
     install="$(path_shorten "$install" 44)"
 
     if [ "$want_size" -eq 1 ]; then
@@ -105,8 +108,10 @@ _game_list_collect() {
 
     if [ "$want_version" -eq 1 ] && [ "$(type -t game_version_local)" = "function" ]; then
         # 输出变量不能和集成内部的局部变量重名，否则 nameref 会指向内部变量
-        local exe="" local_version="" local_variant="" local_context=""
-        config_read game.exe exe 2>/dev/null || true
+        local exe="${GAME_FS[game_exe_install]:-}" local_version="" local_variant="" local_context=""
+        if [ -z "$exe" ]; then
+            config_read game.exe exe 2>/dev/null || true
+        fi
         if [ -n "$exe" ] && game_version_local "$exe" local_version local_variant local_context 2>/dev/null \
             && [ -n "$local_version" ]; then
             version_text="$local_version"
@@ -314,10 +319,16 @@ command_game_info() {
     } | _game_info_section "基本信息"
 
     local install exe cwd prefix config_install="" config_exe=""
-    config_read game.install_dir config_install 2>/dev/null || true
-    config_read game.exe config_exe 2>/dev/null || true
-    install="${GAME_FS[install_dir]:-$config_install}"
-    exe="${GAME_FS[game_exe_install]:-$config_exe}"
+    install="${GAME_FS[install_dir]:-}"
+    if [ -z "$install" ]; then
+        config_read game.install_dir config_install 2>/dev/null || true
+        install="$config_install"
+    fi
+    exe="${GAME_FS[game_exe_install]:-}"
+    if [ -z "$exe" ]; then
+        config_read game.exe config_exe 2>/dev/null || true
+        exe="$config_exe"
+    fi
     cwd="${GAME_FS[game_cwd_install]:-}"
     prefix="${GAME_FS[prefix]:-}"
     [ -n "$prefix" ] || config_read game.prefix prefix 2>/dev/null || true
@@ -492,8 +503,10 @@ _game_outdated_collect() (
         log_error game-outdated "无法解析 $game_name 的游戏路径"
         return 1
     }
-    local game_exe
-    config_read game.exe game_exe
+    local game_exe="${GAME_FS[game_exe_install]:-}"
+    if [ -z "$game_exe" ]; then
+        config_read game.exe game_exe
+    fi
     gameinfo[exe]="$game_exe"
 
     if [ "$has_local" -eq 1 ]; then

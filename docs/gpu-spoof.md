@@ -23,7 +23,7 @@ features.gpu_spoof.name = "NVIDIA GeForce RTX 4090"
 | --- | --- | --- | --- |
 | `features.gpu_spoof.enabled` | bool | `false` | 总开关 |
 | `features.gpu_spoof.proc` | array | 启用时必填 | 非空的进程文件名列表。匹配完整文件名，ASCII 字母忽略大小写 |
-| `features.gpu_spoof.preset` | enum | — | `rtx-4090`、`rtx-5090`、`rx-7900-xtx`、`arc-a770` |
+| `features.gpu_spoof.preset` | enum | — | 内置显卡型号预设，可选值用 `_Hyps config schema` 查看 |
 | `features.gpu_spoof.name` | string | 预设提供或保留真实值 | 非空设备名，最多 255 字节 |
 | `features.gpu_spoof.vendor_id` / `device_id` | string | 预设提供或保留真实值 | 成对填写，格式为带 `0x` 前缀的一至四位十六进制数 |
 | `features.gpu_spoof.driver_name` | string | 保留真实值 | 高级选项，覆盖 Vulkan 驱动名称，最多 255 字节 |

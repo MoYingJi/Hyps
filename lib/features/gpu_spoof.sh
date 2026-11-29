@@ -27,11 +27,12 @@ feat_gpu_spoof_declare_preset() {
     GPU_SPOOF_PRESETS["$key.device_id"]="$device_id"
 }
 
-#                             预设键        设备名                               厂商 ID  设备 ID
-feat_gpu_spoof_declare_preset rtx-4090      "NVIDIA GeForce RTX 4090"            0x10de   0x2684
-feat_gpu_spoof_declare_preset rtx-5090      "NVIDIA GeForce RTX 5090"            0x10de   0x2b85
-feat_gpu_spoof_declare_preset rx-7900-xtx   "AMD Radeon RX 7900 XTX"             0x1002   0x744c
-feat_gpu_spoof_declare_preset arc-a770      "Intel(R) Arc(TM) A770 Graphics"     0x8086   0x56a0
+#                             预设键        设备名                                  厂商 ID  设备 ID
+feat_gpu_spoof_declare_preset rtx-4090      "NVIDIA GeForce RTX 4090"               0x10de   0x2684
+feat_gpu_spoof_declare_preset rtx-5090      "NVIDIA GeForce RTX 5090"               0x10de   0x2b85
+feat_gpu_spoof_declare_preset rtx-4070m     "NVIDIA GeForce RTX 4070 Laptop GPU"    0x10de   0x2860
+feat_gpu_spoof_declare_preset rx-7900-xtx   "AMD Radeon RX 7900 XTX"                0x1002   0x744c
+feat_gpu_spoof_declare_preset arc-a770      "Intel(R) Arc(TM) A770 Graphics"        0x8086   0x56a0
 
 config_declare features.gpu_spoof.enabled bool --in game-instance --default false \
     --validate feat_gpu_spoof_validate_enabled \

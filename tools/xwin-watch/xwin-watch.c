@@ -293,13 +293,11 @@ static void log_timestamped(const char *fmt, ...) {
     strftime(time_str, sizeof(time_str), "%H:%M:%S", tm_info);
     fprintf(stderr, "[%s] ", time_str);
 
-    // ReSharper Disable CppLocalVariableMightNotBeInitialized
     va_list args;
     va_start(args, fmt);
     vfprintf(stderr, fmt, args);
     va_end(args);
     fputc('\n', stderr);
-    // ReSharper Restore CppLocalVariableMightNotBeInitialized
 }
 
 // 向 stdout 输出一行事件 (exists/closed/failed)，供调用方读取分发

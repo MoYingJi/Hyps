@@ -14,7 +14,7 @@
  *   GPUSPOOF_LOG        stdout、stderr 或绝对文件路径，空值关闭
  *
  * 三条 loader 硬约束（违反会 205 条 Bad destination 或段错误）：
- *   1. 协商里 pfnGetDeviceProcAddr 必须给 NULL；
+ *   1. 协商里 pfnGetDeviceProcAddr 必须给 nullptr；
  *   2. 不要导出老式 vkGetInstanceProcAddr / vkGetDeviceProcAddr 符号；
  *   3. 属性钩子挂 vkGetInstanceProcAddr，物理设备函数查询也沿对应实例的层链转发。
  */
@@ -45,9 +45,9 @@ static SpoofInstance *g_instances;
 static pthread_mutex_t g_instances_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct {
-    int enabled;
-    int has_pci_ids;
-    int has_driver_version;
+    bool enabled;
+    bool has_pci_ids;
+    bool has_driver_version;
     uint32_t vendor_id, device_id;
     uint32_t driver_version;
     VkDriverId driver_id;
@@ -66,25 +66,25 @@ static void str_copy(char *dst, size_t cap, const char *src)
     snprintf(dst, cap, "%s", src ? src : "");
 }
 
-static int parse_pci_id(const char *value, uint32_t *out)
+static bool parse_pci_id(const char *value, uint32_t *out)
 {
     if (strlen(value) != 6 || value[0] != '0' || value[1] != 'x' ||
         strspn(value + 2, "0123456789abcdefABCDEF") != 4)
-        return 0;
-    *out = (uint32_t)strtoul(value + 2, NULL, 16);
-    return 1;
+        return false;
+    *out = (uint32_t)strtoul(value + 2, nullptr, 16);
+    return true;
 }
 
-static int parse_uint32(const char *value, uint32_t *out)
+static bool parse_uint32(const char *value, uint32_t *out)
 {
     size_t digits = strspn(value, "0123456789");
     if (digits == 0 || digits > 10 || value[digits])
-        return 0;
-    unsigned long long number = strtoull(value, NULL, 10);
+        return false;
+    unsigned long long number = strtoull(value, nullptr, 10);
     if (number > UINT32_MAX)
-        return 0;
+        return false;
     *out = (uint32_t)number;
-    return 1;
+    return true;
 }
 
 static unsigned char ascii_lower(unsigned char ch)
@@ -92,26 +92,26 @@ static unsigned char ascii_lower(unsigned char ch)
     return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
 }
 
-static int proc_name_equal(const char *base, const char *entry, size_t length)
+static bool proc_name_equal(const char *base, const char *entry, size_t length)
 {
     for (size_t i = 0; i < length; ++i) {
         if (ascii_lower(base[i]) != ascii_lower(entry[i]))
-            return 0;
+            return false;
     }
-    return 1;
+    return true;
 }
 
-static int proc_matches(const char *list)
+static bool proc_matches(const char *list)
 {
-    char *argv0 = NULL;
+    char *argv0 = nullptr;
     size_t capacity = 0;
-    int matches = 0;
+    bool matches = false;
 
     if (!list || !*list)
-        return 0;
+        return false;
     FILE *file = fopen("/proc/self/cmdline", "rb");
     if (!file)
-        return 0;
+        return false;
     ssize_t length = getdelim(&argv0, &capacity, '\0', file);
     fclose(file);
 
@@ -127,7 +127,7 @@ static int proc_matches(const char *list)
             size_t entry_length = strcspn(list, "\n");
             if (entry_length != 0 && entry_length == base_length &&
                 proc_name_equal(base, list, entry_length)) {
-                matches = 1;
+                matches = true;
                 break;
             }
             list += entry_length;
@@ -140,7 +140,7 @@ static int proc_matches(const char *list)
     return matches;
 }
 
-static void load_config(void)
+static void load_config()
 {
     const char *name = getenv(GPUSPOOF_ENV_PREFIX "NAME");
     const char *vendor = getenv(GPUSPOOF_ENV_PREFIX "VENDOR_ID");
@@ -148,8 +148,8 @@ static void load_config(void)
     const char *driver_name = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_NAME");
     const char *driver_id = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_ID");
     const char *driver_version = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_VERSION");
-    int has_vendor = vendor && *vendor;
-    int has_device = device && *device;
+    bool has_vendor = vendor && *vendor;
+    bool has_device = device && *device;
 
     if (!proc_matches(getenv(GPUSPOOF_ENV_PREFIX "PROC")))
         return;
@@ -171,7 +171,7 @@ static void load_config(void)
     if (driver_version && *driver_version) {
         if (!parse_uint32(driver_version, &g_cfg.driver_version))
             return;
-        g_cfg.has_driver_version = 1;
+        g_cfg.has_driver_version = true;
     }
     if (!has_vendor && (!name || !*name) && (!driver_name || !*driver_name) &&
         !g_cfg.driver_id && !g_cfg.has_driver_version)
@@ -190,7 +190,7 @@ static void load_config(void)
     g_cfg.has_pci_ids = has_vendor;
     str_copy(g_cfg.name, sizeof(g_cfg.name), name);
     str_copy(g_cfg.driver_name, sizeof(g_cfg.driver_name), driver_name);
-    g_cfg.enabled = 1;
+    g_cfg.enabled = true;
 }
 
 /* 同一实例和它的物理设备共用 loader 分发表，其他层可在应用枚举前查询设备属性 */
@@ -203,7 +203,7 @@ static const void *instance_key(const void *handle)
 
 static SpoofInstance find_instance(const void *handle)
 {
-    SpoofInstance found = {0};
+    SpoofInstance found = {};
     if (!handle)
         return found;
 
@@ -228,13 +228,12 @@ static void log_patch(const VkPhysicalDeviceProperties *before, const VkPhysical
     } seen[8];
     static int seen_count;
     FILE *log = g_cfg.log;
-    int i;
 
     if (!log)
         return;
     pthread_mutex_lock(&lock);
     /* 去重：同一份伪装结果只写一次，避免游戏每帧查询 properties 刷爆日志 */
-    for (i = 0; i < seen_count; i++) {
+    for (int i = 0; i < seen_count; i++) {
         if (seen[i].vendor == after->vendorID && seen[i].device == after->deviceID &&
             seen[i].driver == after->driverVersion && !strcmp(seen[i].name, after->deviceName))
             goto unlock;
@@ -317,7 +316,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL spoof_CreateInstance(const VkInstanceCreat
     const VkLayerInstanceLink *link = lci->u.pLayerInfo;
     PFN_vkGetInstanceProcAddr next_gipa = link->pfnNextGetInstanceProcAddr;
     PFN_GetPhysicalDeviceProcAddr next_pdpa = link->pfnNextGetPhysicalDeviceProcAddr;
-    PFN_vkCreateInstance next_create = (PFN_vkCreateInstance)next_gipa(NULL, "vkCreateInstance");
+    PFN_vkCreateInstance next_create = (PFN_vkCreateInstance)next_gipa(nullptr, "vkCreateInstance");
     if (!next_create)
         return VK_ERROR_INITIALIZATION_FAILED;
 
@@ -417,7 +416,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetPhysicalDeviceProcAddr(
                                                                              const char *name)
 {
     if (!name)
-        return NULL;
+        return nullptr;
 
     if (!strcmp(name, "vkGetPhysicalDeviceProperties"))
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties;
@@ -427,14 +426,14 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetPhysicalDeviceProcAddr(
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties2KHR;
 
     SpoofInstance si = find_instance(instance);
-    return si.next_pdpa ? si.next_pdpa(instance, name) : NULL;
+    return si.next_pdpa ? si.next_pdpa(instance, name) : nullptr;
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetInstanceProcAddr(VkInstance instance,
                                                                        const char *name)
 {
     if (!name)
-        return NULL;
+        return nullptr;
 
     if (!strcmp(name, "vkGetInstanceProcAddr"))
         return (PFN_vkVoidFunction)spoof_GetInstanceProcAddr;
@@ -452,7 +451,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL spoof_GetInstanceProcAddr(VkInst
         return (PFN_vkVoidFunction)spoof_GetPhysicalDeviceProperties2KHR;
 
     SpoofInstance si = find_instance(instance);
-    return si.next_gipa ? si.next_gipa(instance, name) : NULL;
+    return si.next_gipa ? si.next_gipa(instance, name) : nullptr;
 }
 
 VK_LAYER_EXPORT VKAPI_ATTR VkResult VKAPI_CALL
@@ -463,7 +462,7 @@ vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface *pvi)
     if (pvi->loaderLayerInterfaceVersion > 2)
         pvi->loaderLayerInterfaceVersion = 2;
     pvi->pfnGetInstanceProcAddr = spoof_GetInstanceProcAddr;
-    pvi->pfnGetDeviceProcAddr = NULL;
+    pvi->pfnGetDeviceProcAddr = nullptr;
     pvi->pfnGetPhysicalDeviceProcAddr = spoof_GetPhysicalDeviceProcAddr;
     return VK_SUCCESS;
 }

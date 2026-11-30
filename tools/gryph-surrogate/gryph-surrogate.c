@@ -68,6 +68,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <errno.h>
+#include <limits.h>
 
 typedef enum {
     MODE_LAUNCHER = 0,       // 挂起官方启动器作为父进程
@@ -246,15 +247,15 @@ static BOOL is_legacy_launcher_syntax(const int argc, WCHAR *argv[], const int p
 // 解析命令行，成功返回 0，失败返回一个正数作为退出码，错误信息已经显示过了
 static int parse_command_line(const int argc, WCHAR *argv[], OPTIONS *opts) {
     LAUNCH_MODE mode = MODE_HARDLINK_OR_COPY;
-    int has_mode = FALSE;
-    int has_launcher = FALSE;
-    int legacy_launcher_syntax = FALSE;
+    BOOL has_mode = FALSE;
+    BOOL has_launcher = FALSE;
+    BOOL legacy_launcher_syntax = FALSE;
     const WCHAR *launcher_value = nullptr;
     const WCHAR *target_value = nullptr;
     const WCHAR *hardlink_target_value = nullptr;
     const WCHAR *copy_target_value = nullptr;
-    int keep_surrogate = FALSE;
-    int show_info = FALSE;
+    BOOL keep_surrogate = FALSE;
+    BOOL show_info = FALSE;
     int launcher_exit_after = 0;
 
     // 选项写在前面，遇到第一个非选项参数就当作游戏路径，之后的全部都是游戏参数
@@ -1210,8 +1211,6 @@ static WCHAR *resolve_game_path(const WCHAR *path) {
 
 // 按 MSVCRT 和 CommandLineToArgvW 的规则给参数加上引号并转义，最多需要 3 * len + 3 个字符
 static WCHAR *append_quoted_arg(WCHAR *dst, const WCHAR *arg) {
-    size_t i;
-
     *dst++ = L'"';
     for (;; arg++) {
         size_t backslashes = 0;
@@ -1221,18 +1220,18 @@ static WCHAR *append_quoted_arg(WCHAR *dst, const WCHAR *arg) {
         }
 
         if (*arg == L'\0') {
-            for (i = 0; i < backslashes * 2; i++) {
+            for (size_t i = 0; i < backslashes * 2; i++) {
                 *dst++ = L'\\';
             }
             break;
         }
         if (*arg == L'"') {
-            for (i = 0; i < backslashes * 2 + 1; i++) {
+            for (size_t i = 0; i < backslashes * 2 + 1; i++) {
                 *dst++ = L'\\';
             }
             *dst++ = L'"';
         } else {
-            for (i = 0; i < backslashes; i++) {
+            for (size_t i = 0; i < backslashes; i++) {
                 *dst++ = L'\\';
             }
             *dst++ = *arg;
@@ -1244,9 +1243,8 @@ static WCHAR *append_quoted_arg(WCHAR *dst, const WCHAR *arg) {
 
 static WCHAR *build_cmdline(const int argc, WCHAR **argv) {
     size_t total = 1;
-    int i;
 
-    for (i = 0; i < argc; i++) {
+    for (int i = 0; i < argc; i++) {
         total += wcslen(argv[i]) * 3 + 4;
     }
 
@@ -1256,7 +1254,7 @@ static WCHAR *build_cmdline(const int argc, WCHAR **argv) {
     }
 
     WCHAR *p = cmd;
-    for (i = 0; i < argc; i++) {
+    for (int i = 0; i < argc; i++) {
         if (i > 0) {
             *p++ = L' ';
         }

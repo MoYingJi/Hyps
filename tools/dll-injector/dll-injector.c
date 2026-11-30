@@ -47,7 +47,7 @@
 #include <wchar.h>
 
 // 等待远程 LoadLibraryW 返回的上限，避免 DllMain 卡死时永久挂起
-#define REMOTE_LOAD_TIMEOUT_MS 30000
+static constexpr DWORD REMOTE_LOAD_TIMEOUT_MS = 30000;
 
 typedef enum {
     INJECT_OK = 0,
@@ -56,7 +56,7 @@ typedef enum {
     INJECT_TIMEOUT,          // 远程线程超时
 } INJECT_RESULT;
 
-static void show_usage(void);
+static void show_usage();
 static int run_game(const WCHAR *const *dll_paths, int dll_count, const WCHAR *exe_path,
                     int game_argc, WCHAR **game_argv, BOOL no_wait);
 static INJECT_RESULT inject_dll(HANDLE process, const WCHAR *dll_path, DWORD *last_error);
@@ -162,7 +162,7 @@ int wmain(const int argc, WCHAR *argv[]) {
     return rc;
 }
 
-static void show_usage(void) {
+static void show_usage() {
     show_error(L"用法:\n"
                L"  dll-injector.exe [--no-wait] <DLL>... -- <游戏 exe> [游戏参数...]\n"
                L"\n"
@@ -501,7 +501,7 @@ static WCHAR *build_cmdline(const int argc, WCHAR **argv) {
     return cmd;
 }
 
-static HANDLE get_stderr_handle(void) {
+static HANDLE get_stderr_handle() {
     static HANDLE stderr_handle;
     static BOOL checked;
     if (!checked) {

@@ -19,7 +19,8 @@
  *   3. 属性钩子挂 vkGetInstanceProcAddr，物理设备函数查询也沿对应实例的层链转发。
  */
 
-#define _GNU_SOURCE
+// 为了使用 getdelim，严格 -std=c23 下也需要
+#define _GNU_SOURCE  // NOLINT(bugprone-reserved-identifier)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

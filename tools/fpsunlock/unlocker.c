@@ -15,9 +15,7 @@
 // 用法: ./unlocker [--interval MS] [--fifo PATH] [--verbose] <PID> [FPS]
 
 // 为了使用 process_vm_readv / process_vm_writev
-// NOLINTBEGIN(bugprone-reserved-identifier)
-#define _GNU_SOURCE
-// NOLINTEND(bugprone-reserved-identifier)
+#define _GNU_SOURCE  // NOLINT(bugprone-reserved-identifier)
 
 #include <ctype.h>
 #include <errno.h>

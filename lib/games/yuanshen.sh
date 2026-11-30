@@ -71,8 +71,8 @@ game_version_remote() {
 GI_FPS_UNLOCK_TOOL="$PROJECT_ROOT/tools/fpsunlock"
 
 gi_fps_unlock_default_fifo() {
-    local -n result="$1"
-    result="$TEMP_DIR/fpsunlock_fifo"
+    local -n _default_out="$1"
+    _default_out["value"]="$TEMP_DIR/fpsunlock_fifo"
 }
 
 gi_fps_unlock_validate_sleep() {
@@ -92,7 +92,7 @@ gi_fps_unlock_load_config() {
     local sleep
     config_read gi.fps_unlock.sleep sleep
     if [[ "$sleep" == "-" ]]; then
-        config_set features.xwin_watch.enabled true
+        config_override features.xwin_watch.enabled true
     fi
 
     register_hook prepare gi_fps_unlock_prepare
@@ -185,7 +185,7 @@ gi_fps_unlock_start() {
     config_read gi.fps_unlock.fifo fifo
 
     local prog
-    if config_has gi.fps_unlock.prog; then
+    if config_is_explicit gi.fps_unlock.prog; then
         config_read gi.fps_unlock.prog prog
     else
         local game

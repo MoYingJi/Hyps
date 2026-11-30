@@ -6,8 +6,8 @@ source "$SCRIPT_DIR/libs.sh"
 # 未声明日常刷新时间时留空，表示不显示日常，可由 features.time_record.today.reset 覆盖
 #shellcheck disable=SC2034
 time_record_default_reset() {
-    local -n result="$1"
-    result="${GAME_DAILY_RESET-}"
+    local -n _default_out="$1"
+    _default_out["value"]="${GAME_DAILY_RESET-}"
 }
 
 time_record_validate_reset() {
@@ -23,7 +23,7 @@ config_declare features.time_record.today.reset string --in game-instance --defa
 
 feat_time_record_load_config() {
     config_is_true features.time_record.enabled || return 0
-    config_validate features.time_record
+    config_validate features.time_record || return $?
 
     register_hook pre_start feat_time_record_start
     register_hook cleanup feat_time_record_end

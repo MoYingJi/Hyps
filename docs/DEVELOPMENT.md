@@ -84,7 +84,7 @@ exe / install 根解析：
  - `game_fs_assert_mutation <scope>`：外部工具或复杂操作写前显式校验
  - `game_fs_root <scope>`：输出某个作用域的根
  - `game_fs_init` / `game_fs_mount` / `game_fs_unmount`：由核心调用；feature 不要自己挂载
- - `game_fs_resolve_paths`：解析 exe / install / cwd，并写回 `CONFIG`；供 `load_config` 和查询命令使用
+ - `game_fs_resolve_paths`：解析 exe / install / cwd，并为 `game.exe` / `game.cwd` 登记运行时覆盖；供 `load_config` 和查询命令使用
  - `game_fs_set_phase`：核心和 CLI 设置当前阶段
  - `game_fs_require_launchable`：启动前检查；已有 overlay 挂载、旧后端尚未释放或依赖缺失时拒绝启动
  - `game_fs_require_offline`：CLI 用；overlay 挂载期间或旧后端尚未释放时拒绝离线操作

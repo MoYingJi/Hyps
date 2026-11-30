@@ -33,7 +33,7 @@ env_bind cache.shader.mesa_max_size MESA_SHADER_CACHE_MAX_SIZE
 
 feat_program_cache_load_config() {
     if config_is_true cache.shader.enabled; then
-        config_validate cache.shader
+        config_validate cache.shader || return $?
 
         local shader_path
         config_read cache.shader.path shader_path
@@ -69,7 +69,7 @@ program_cache_clear_dir() {
 }
 
 feat_program_cache_invalidate() {
-    if config_has cache.shader.path || config_is_true cache.shader.enabled; then
+    if config_is_explicit cache.shader.path || config_is_true cache.shader.enabled; then
         program_cache_clear_dir cache.shader.path "着色器"
     fi
 }
@@ -78,7 +78,7 @@ program_cache_render() {
     local path
 
     # 显式配置的路径即使开关关闭也展示，因为 invalidate 仍会清理它
-    if config_has cache.shader.path; then
+    if config_is_explicit cache.shader.path; then
         config_read cache.shader.path path
         [ -n "$path" ] && printf '[program] %s\n' "$path"
         return 0

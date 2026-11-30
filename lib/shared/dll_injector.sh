@@ -35,7 +35,7 @@ source "$SCRIPT_DIR/launch/plan.sh"
 #
 # 接入方式有两种，结果合并，只注册一次 Game Handler:
 #   1. 配置 features.dll_inject.enabled = true 与 features.dll_inject.dlls
-#   2. 其它 feature 在自身 load_config 里 config_set features.dll_inject.enabled true
+#   2. 其它 feature 在自身 load_config 里 config_override features.dll_inject.enabled true
 #      并在 prepare(早于 90) 阶段编译好自己的 DLL 后调用 dll_injector_add <DLL>
 # 注入顺序: 先配置列表，再按 dll_injector_add 的调用顺序追加
 

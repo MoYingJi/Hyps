@@ -85,7 +85,7 @@ launch_plan_load_preload() {
     local preload_set=false
     [[ -v LD_PRELOAD || "${LD_PRELOAD@a}" == *a* ]] && preload_set=true
 
-    if [[ "$preload_set" == true ]] && config_has env.LD_PRELOAD; then
+    if [[ "$preload_set" == true ]] && config_is_explicit env.LD_PRELOAD; then
         log_debug environment "LD_PRELOAD 已在环境变量中设置，env.LD_PRELOAD 配置项将被忽略"
     fi
 
@@ -100,13 +100,17 @@ launch_plan_load_preload() {
         done
     fi
 
-    if [[ "$preload_set" != true ]] && config_has env.LD_PRELOAD; then
-        local ld_preload_raw ld_preload_kind
-        config_read env.LD_PRELOAD ld_preload_raw ld_preload_kind
-        if [[ "$ld_preload_kind" == array ]]; then
-            config_read_array env.LD_PRELOAD ld_preload_array
+    if [[ "$preload_set" != true ]] && config_is_explicit env.LD_PRELOAD; then
+        local -A preload_result=()
+        config_resolve env.LD_PRELOAD preload_result || return 1
+        if [[ "${preload_result[state]}" != resolved ]]; then
+            log_error config "${preload_result[reason]}"
+            return 1
+        fi
+        if [[ "${preload_result[kind]}" == array ]]; then
+            parse_array "${preload_result[value]}" ld_preload_array || return 1
         else
-            IFS=':' read -ra ld_preload_array <<< "$ld_preload_raw"
+            IFS=':' read -ra ld_preload_array <<< "${preload_result[value]}"
         fi
         for lib in "${ld_preload_array[@]}"; do
             [[ -z "$lib" ]] || launch_plan_ld_preload_append "$lib"

@@ -4,7 +4,7 @@
 source "$SCRIPT_DIR/modules.sh"
 
 # 单个游戏的通用环境加载
-# 会 source 游戏实现并写入 CONFIG / GAME_FS，批量查询时必须放进子 shell
+# 会 source 游戏实现并加载游戏配置及 GameFS，批量查询时必须放进子 shell
 # 单游戏命令（game info）在进程内直接调用即可，进程随后退出
 # 游戏实现整体可选，没有实现时仍可用显式配置启动
 # 返回: 0 就绪 / 2 未配置 / 1 配置错误，具体原因见 _GAME_REASON
@@ -34,7 +34,7 @@ _game_context_load() {
         return 1
     }
 
-    if ! config_has game.exe && ! config_has game.install_dir; then
+    if ! config_is_explicit game.exe && ! config_is_explicit game.install_dir; then
         _GAME_REASON="缺少 game.exe 与 game.install_dir"
         return 1
     fi
@@ -44,7 +44,7 @@ _game_context_load() {
         return 1
     }
 
-    if ! config_has runner.exe && ! config_has runner.protonpath; then
+    if ! config_is_explicit runner.exe && ! config_is_explicit runner.protonpath; then
         _GAME_REASON="缺少运行器"
         return 1
     fi
@@ -90,11 +90,13 @@ _game_list_collect() {
     _game_context_load "$game_name" || rc=$?
 
     local display install size_text="-" version_text="-" config_install=""
+    local -A config_result=()
     display="$(game_meta_display_name 2>/dev/null)" || display="$game_name"
 
     install="${GAME_FS[install_dir]:-}"
     if [ -z "$install" ]; then
-        config_read game.install_dir config_install 2>/dev/null || true
+        config_resolve game.install_dir config_result 2>/dev/null || true
+        config_install="${config_result[value]:-}"
         install="$config_install"
     fi
     install="$(path_shorten "$install" 44)"
@@ -110,7 +112,8 @@ _game_list_collect() {
         # 输出变量不能和集成内部的局部变量重名，否则 nameref 会指向内部变量
         local exe="${GAME_FS[game_exe_install]:-}" local_version="" local_variant="" local_context=""
         if [ -z "$exe" ]; then
-            config_read game.exe exe 2>/dev/null || true
+            config_resolve game.exe config_result 2>/dev/null || true
+            exe="${config_result[value]:-}"
         fi
         if [ -n "$exe" ] && game_version_local "$exe" local_version local_variant local_context 2>/dev/null \
             && [ -n "$local_version" ]; then
@@ -293,6 +296,7 @@ command_game_info() {
     game_fs_init >/dev/null 2>&1 || true
 
     local display path_name launcher config_file reset
+    local -A config_result=()
     display="$(game_meta_display_name 2>/dev/null)" || display="$game_name"
     path_name="$(game_meta_path_name 2>/dev/null)" || path_name="$game_name"
     if launcher="$(_game_launcher_script "$game_name")"; then
@@ -301,7 +305,8 @@ command_game_info() {
         launcher="-"
     fi
     config_file="$(path_shorten "$CONFIG_DIR/games/$game_name.conf" 60)"
-    config_read features.time_record.today.reset reset 2>/dev/null || true
+    config_resolve features.time_record.today.reset config_result 2>/dev/null || true
+    reset="${config_result[value]:-}"
     [ -n "$reset" ] || reset="未设置"
 
     {
@@ -318,20 +323,23 @@ command_game_info() {
         _game_info_kv "状态" "$status_display"
     } | _game_info_section "基本信息"
 
-    local install exe cwd prefix config_install="" config_exe=""
+    local install exe cwd prefix
     install="${GAME_FS[install_dir]:-}"
     if [ -z "$install" ]; then
-        config_read game.install_dir config_install 2>/dev/null || true
-        install="$config_install"
+        config_resolve game.install_dir config_result 2>/dev/null || true
+        install="${config_result[value]:-}"
     fi
     exe="${GAME_FS[game_exe_install]:-}"
     if [ -z "$exe" ]; then
-        config_read game.exe config_exe 2>/dev/null || true
-        exe="$config_exe"
+        config_resolve game.exe config_result 2>/dev/null || true
+        exe="${config_result[value]:-}"
     fi
     cwd="${GAME_FS[game_cwd_install]:-}"
     prefix="${GAME_FS[prefix]:-}"
-    [ -n "$prefix" ] || config_read game.prefix prefix 2>/dev/null || true
+    if [[ -z "$prefix" ]]; then
+        config_resolve game.prefix config_result 2>/dev/null || true
+        prefix="${config_result[value]:-}"
+    fi
 
     # 先算占用，路径小节里统一跟在对应路径后面
     local install_size="-" upper_size="-" prefix_size="-"

@@ -23,7 +23,7 @@ jade_patch_handler() {
     config_read feature.jade_patch.exe jade_exe
 
     local launcher_exe="--"
-    if config_has feature.jade_patch.launcher; then
+    if config_is_explicit feature.jade_patch.launcher; then
         config_read feature.jade_patch.launcher launcher_exe
         launcher_exe="$(wine_unix_path_to_windows "$launcher_exe")"
     fi

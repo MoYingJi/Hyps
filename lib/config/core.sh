@@ -1,4 +1,5 @@
 #!/hint/bash
+#shellcheck disable=SC2178 # 默认值函数通过 nameref 写入关联数组
 
 [[ -n "${__CONFIG_CORE_SH_LOADED:-}" ]] && return 0
 __CONFIG_CORE_SH_LOADED=1
@@ -9,32 +10,36 @@ source "$SCRIPT_DIR/config/schema.sh"
 source "$SCRIPT_DIR/config/access.sh"
 
 _config_default_config_dir() {
-    local -n result="$1"
-    result="${XDG_CONFIG_HOME:-$HOME/.config}/hypsc"
+    local -n _default_out="$1"
+    _default_out["value"]="${XDG_CONFIG_HOME:-$HOME/.config}/hypsc"
 }
 
 _config_default_cache_dir() {
-    local -n result="$1"
-    result="${XDG_CACHE_HOME:-$HOME/.cache}/hypsc"
+    local -n _default_out="$1"
+    _default_out["value"]="${XDG_CACHE_HOME:-$HOME/.cache}/hypsc"
 }
 
 _config_default_data_dir() {
-    local -n result="$1"
-    result="${XDG_DATA_HOME:-$HOME/.local/share}/hypsc"
+    local -n _default_out="$1"
+    _default_out["value"]="${XDG_DATA_HOME:-$HOME/.local/share}/hypsc"
 }
 
 _config_default_state_dir() {
-    local -n result="$1"
-    result="${XDG_STATE_HOME:-$HOME/.local/state}/hypsc"
+    local -n _default_out="$1"
+    _default_out["value"]="${XDG_STATE_HOME:-$HOME/.local/state}/hypsc"
 }
 
 _config_default_runtime_dir() {
-    local -n result="$1"
+    local -n _default_out="$1"
     # XDG_RUNTIME_DIR 未设置时回退到 path.temp
     if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-        result="$XDG_RUNTIME_DIR/hypsc"
+        _default_out["value"]="$XDG_RUNTIME_DIR/hypsc"
     else
-        config_read path.temp result
+        local -A dependency=()
+        config_resolve path.temp dependency "$2" || return 1
+        _default_out["state"]="${dependency[state]}"
+        _default_out["value"]="${dependency[value]}"
+        _default_out["reason"]="${dependency[reason]}"
     fi
 }
 
@@ -51,6 +56,7 @@ config_declare runner.protonpath string --in runner,game-instance --description 
 config_declare runner.args args --in runner,game-instance --default '[]' --description "运行器参数"
 config_declare runner.prefix_var string --in runner,game-instance --default WINEPREFIX --description "接收游戏前缀的环境变量"
 
+config_declare game.name string --in game-instance --description "只读的游戏上下文名称"
 config_declare game.exe path --in game-instance --description "游戏主程序"
 config_declare game.install_dir path --in game-instance --description "游戏安装目录"
 config_declare game.cwd path --in game-instance --description "游戏工作目录"

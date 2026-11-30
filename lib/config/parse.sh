@@ -9,17 +9,8 @@ source "$SCRIPT_DIR/config/value.sh"
 
 # 本文件部分使用 LLM 生成
 
-config_parse_file() {
-    local file="$1"
-    local target_map="${2:-CONFIG}"
-    local source_map="${3:-}"
-    local kind_map="${4:-${target_map}_KIND}"
-    if [[ -z "$source_map" ]]; then
-        case "$target_map" in
-            CONFIG) source_map=CONFIG_SOURCE ;;
-            TEMP_CONFIG) source_map=TEMP_CONFIG_SOURCE ;;
-        esac
-    fi
+_config_parse_file() {
+    local file="$1" target_map="$2" source_map="$3" kind_map="$4"
 
     [[ -f "$file" ]] || {
         log_debug config "配置文件不存在，跳过：$file"
@@ -176,17 +167,8 @@ _config_store_value() {
     fi
 }
 
-#shellcheck disable=SC2034 # 解析结果由调用方通过临时表读取
-config_parse_to_temp() {
-    local file="$1"
-    TEMP_CONFIG=()
-    TEMP_CONFIG_SOURCE=()
-    TEMP_CONFIG_KIND=()
-    config_parse_file "$file" TEMP_CONFIG
-}
-
 #shellcheck disable=SC2034
-config_merge() {
+_config_merge() {
     local -n values="$1" origins="$2" kinds="$3"
     local key
     for key in "${!values[@]}"; do

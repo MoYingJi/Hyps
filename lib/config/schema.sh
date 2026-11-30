@@ -113,7 +113,7 @@ config_is_declared() {
 }
 
 # 检查单个文件的原始键和来源，同一文件可兼作引导和全局配置
-config_check_placement() {
+_config_check_placement() {
     local -n origins="$2"
     local -a layers=()
     local key schema allowed layer status=0
@@ -129,4 +129,22 @@ config_check_placement() {
         status=1
     done
     return "$status"
+}
+
+config_schema_keys() {
+    local -n _cfg_decl_keys_out="$1"
+    _cfg_decl_keys_out=("${CONFIG_SCHEMA_KEYS[@]}" "${CONFIG_NAMESPACE_KEYS[@]/%/.*}")
+}
+
+config_schema_read() {
+    local -n _cfg_decl_out="$2"
+    local _cfg_decl_key _cfg_decl_field
+    _config_schema_key "$1" _cfg_decl_key
+    _cfg_decl_out=()
+    [[ -n "${CONFIG_SCHEMA[$_cfg_decl_key.type]+exists}" ]] || return 1
+    for _cfg_decl_field in type default default-fn choices when validate description required in; do
+        if [[ -n "${CONFIG_SCHEMA[$_cfg_decl_key.$_cfg_decl_field]+exists}" ]]; then
+            _cfg_decl_out["$_cfg_decl_field"]="${CONFIG_SCHEMA[$_cfg_decl_key.$_cfg_decl_field]}"
+        fi
+    done
 }

@@ -4,7 +4,7 @@
 __QUOTED_STRING_SH_LOADED=1
 
 _quoted_string_error() {
-    [[ -z "$1" ]] || die 1 config "$1 $2"
+    [[ -z "$1" ]] || log_error config "$1 $2"
     return 1
 }
 

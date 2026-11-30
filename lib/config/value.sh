@@ -15,9 +15,9 @@ _config_value_validate() {
         scalar) ;;
         array)
             parse_array "$1" _cfg_value_elements ||
-                die 1 config "$3 数组格式错误：$1"
+                { log_error config "$3 数组格式错误：$1"; return 1; }
             ;;
-        *) die 1 config "$3 未知的配置值结构 '$2'" ;;
+        *) { log_error config "$3 未知的配置值结构 '$2'"; return 1; } ;;
     esac
 }
 
@@ -33,13 +33,13 @@ _config_value_parse() {
         read_quoted_string "$_cfg_literal" _cfg_literal _cfg_literal_remainder \
             "$_cfg_literal_origin" "$_cfg_literal_fn" "${@:6}" scalar || return $?
         [[ "$_cfg_literal_remainder" != *[![:space:]]* ]] ||
-            die 1 config "$_cfg_literal_origin 结束引号后有多余内容"
+            { log_error config "$_cfg_literal_origin 结束引号后有多余内容"; return 1; }
     elif array_syntax_started "$_cfg_literal"; then
         local -a _cfg_literal_elements=()
         parse_array "$_cfg_literal" _cfg_literal_elements "$_cfg_literal_origin" \
             "$_cfg_literal_fn" "${@:6}" array || _cfg_literal_status=$?
         [[ "$_cfg_literal_status" -ne 4 ]] || return 4
-        [[ "$_cfg_literal_status" -eq 0 ]] || die 1 config "$_cfg_literal_origin 数组格式错误：$_cfg_literal"
+        [[ "$_cfg_literal_status" -eq 0 ]] || { log_error config "$_cfg_literal_origin 数组格式错误：$_cfg_literal"; return 1; }
         _cfg_literal_kind=array
         format_array _cfg_literal "${_cfg_literal_elements[@]}"
     fi

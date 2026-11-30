@@ -124,8 +124,8 @@ endfield_surrogate_add_target() {
     local has_dir=false has_file=false
     local target_path
 
-    config_has "$dir_key" && has_dir=true
-    config_has "$file_key" && has_file=true
+    config_is_explicit "$dir_key" && has_dir=true
+    config_is_explicit "$file_key" && has_file=true
 
     if [[ $prefix == hardlink_ && $mode == copy ]] || [[ $prefix == copy_ && $mode == hardlink ]]; then
         if $has_dir || $has_file; then
@@ -164,9 +164,9 @@ feat_endfield_surrogate_load_config() {
 
     config_is_true overlay.enabled && overlay_enabled=1
 
-    if ! config_has endfield.surrogate.mode; then
+    if ! config_is_explicit endfield.surrogate.mode; then
         for key in launcher keep exit_after show_info dir target hardlink_dir hardlink_target copy_dir copy_target; do
-            if config_has "endfield.surrogate.$key"; then
+            if config_is_explicit "endfield.surrogate.$key"; then
                 die 1 config "配置 'endfield.surrogate.$key' 时，必须显式设置 'endfield.surrogate.mode'"
             fi
         done
@@ -177,25 +177,25 @@ feat_endfield_surrogate_load_config() {
     case "$surrogate_mode" in
         launcher)
             for key in keep dir target hardlink_dir hardlink_target copy_dir copy_target; do
-                if config_has "endfield.surrogate.$key"; then
+                if config_is_explicit "endfield.surrogate.$key"; then
                     die 1 config "配置项 'endfield.surrogate.$key' 只能用于替身模式，不能和 'endfield.surrogate.mode = launcher' 一起使用"
                 fi
             done
 
-            if ! config_has endfield.surrogate.launcher; then
+            if ! config_is_explicit endfield.surrogate.launcher; then
                 die 1 config "'endfield.surrogate.mode = launcher' 时必须设置 'endfield.surrogate.launcher'"
             fi
 
             config_read endfield.surrogate.launcher launcher_path
             launcher_path="$(endfield_surrogate_launcher_validate_path "$launcher_path")" || return 1
-            config_set endfield.surrogate.launcher "$launcher_path"
+            config_override endfield.surrogate.launcher "$launcher_path"
             surrogate_args+=(--launcher "$(wine_unix_path_to_windows "$launcher_path")")
             ;;
         hardlink | copy | hardlink-or-copy)
             if [ "$overlay_enabled" -eq 1 ]; then
                 case "$surrogate_mode" in
                     hardlink-or-copy)
-                        if config_has endfield.surrogate.hardlink_dir || config_has endfield.surrogate.hardlink_target; then
+                        if config_is_explicit endfield.surrogate.hardlink_dir || config_is_explicit endfield.surrogate.hardlink_target; then
                             log_warn endfield-surrogate "overlay 下 hardlink-or-copy 按 copy 执行，忽略 hardlink 目标配置"
                         fi
                         log_info endfield-surrogate "overlay 下 hardlink-or-copy 按 copy 执行，避免游戏 exe copy-up"
@@ -208,7 +208,7 @@ feat_endfield_surrogate_load_config() {
                 esac
             fi
 
-            if config_has endfield.surrogate.launcher; then
+            if config_is_explicit endfield.surrogate.launcher; then
                 # 可选: 显式指定替身源文件 (默认游戏 exe 自身) 对应 CLI 的 --launcher
                 config_read endfield.surrogate.launcher surrogate_src
                 surrogate_src="$(endfield_surrogate_validate_file "$surrogate_src")" || return 1
@@ -222,10 +222,10 @@ feat_endfield_surrogate_load_config() {
             endfield_surrogate_add_target surrogate_args copy_ --copy-target "$surrogate_mode"
 
             if [[ $surrogate_mode != hardlink ]] \
-                && ! config_has endfield.surrogate.copy_dir \
-                && ! config_has endfield.surrogate.copy_target \
-                && ! config_has endfield.surrogate.dir \
-                && ! config_has endfield.surrogate.target; then
+                && ! config_is_explicit endfield.surrogate.copy_dir \
+                && ! config_is_explicit endfield.surrogate.copy_target \
+                && ! config_is_explicit endfield.surrogate.dir \
+                && ! config_is_explicit endfield.surrogate.target; then
                 # 默认复制到临时目录，不在游戏目录或其他盘上写文件
                 surrogate_args+=(--copy-target "$(wine_unix_path_to_windows "$TEMP_DIR/Games.exe")")
             fi
@@ -238,7 +238,7 @@ feat_endfield_surrogate_load_config() {
         *) die 1 config "配置项 'endfield.surrogate.mode' 只能是 launcher / hardlink / copy / hardlink-or-copy：'$surrogate_mode'" ;;
     esac
 
-    if config_has endfield.surrogate.exit_after; then
+    if config_is_explicit endfield.surrogate.exit_after; then
         endfield_surrogate_add_exit_after surrogate_args
     fi
 

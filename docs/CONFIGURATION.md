@@ -10,9 +10,11 @@ config_declare features.time_record.dir path --in global --default '"${path.data
 config_declare features.time_record.min_sec uint --default 60 \
     --when features.time_record.enabled
 
-local dir origin
+local dir
 config_read features.time_record.dir dir
-config_source features.time_record.dir origin
+local -A result=()
+config_resolve features.time_record.dir result || return $?
+# ${result[source]} 是 dir 的来源
 local -a args=()
 config_read_array game.args args
 ```
@@ -22,21 +24,23 @@ config_read_array game.args args
 | 选项 | 契约 |
 | --- | --- |
 | `--default <值>` | 只补缺失值，使用配置文件的字面量和模板语法，空字符串也可作为默认值 |
-| `--default-fn <函数>` | 与 `--default` 互斥；接受值与结构的输出变量名，通过 nameref 写回，结构默认 `scalar`；返回 `3` 表示当前上下文无默认值，其他非零表示失败 |
+| `--default-fn <函数>` | 与 `--default` 互斥；接受结果关联数组名和当前视图，通过 nameref 写回；初始状态为 `resolved`，结构为 `scalar`，返回非零表示失败 |
 | `--in <层级列表>` | 允许写入的配置层，逗号分隔，默认 `global,game-instance` |
 | `--when <布尔键>` | 控制批量校验和有效值展示的适用范围，直接读取仍校验 |
 | `--required` | 要求值存在且非空 |
 | `--validate <函数>` | 接受规范化后的值，返回 `0` 表示通过 |
 | `--description <说明>` | 供 `config schema` 展示 |
 
-默认值函数可读取其他配置，循环依赖会报错，结果不缓存。默认值与校验函数不得修改文件、导出环境或注册钩子。相同声明可重复注册，不同内容的重复声明报错。
+默认值函数使用 `config_resolve <键> <结果数组> "$2"` 读取依赖，沿用调用时的视图。依赖未设置或需要游戏上下文时，函数可以将对应的 `state` 和 `reason` 写回。循环依赖会报错，结果不缓存。默认值与校验函数只计算结果，失败时返回非零。相同声明可重复注册，不同内容的重复声明报错。
 
-`CONFIG` / `CONFIG_SOURCE` / `CONFIG_KIND` 保存显式值、来源与结构。合并时保留文件字面量，读取时解码转义、展开引用，再规范化类型和检查约束。数组逐元素展开。只读的 `${game.name}` 来自当前游戏配置的文件名（去掉 `.conf`）。无游戏上下文时，依赖它的值按未设置处理。读取不写回默认值或规范化结果：
+配置文件合并时保留字面量，求值时解码转义、展开引用、规范化类型并调用自定义校验。数组逐元素展开。只读键 `game.name` 来自游戏配置文件名（去掉 `.conf`），可直接读取或用于模板。
 
-- `config_read <键> <输出变量> [结构输出变量]` 对缺失的可选值输出空字符串；`config_has <键>` 只判断显式值，不包含默认值
-- `config_read_array` 每次替换整个输出数组；`config_is_true <键>` 读取布尔值并判断
-- `config_set <键> <值> [来源] [scalar|array]` 覆盖显式值，默认按标量原样保存，数组需显式指定结构。值中的模板字符按字面保留。`config_unset <键>` 删除值及元数据后恢复默认值
-- `config_validate [前缀...]` 检查当前适用的已声明配置，多个前缀取并集，无匹配声明时报错
+- `config_resolve <键> <结果关联数组>` 完整替换输出。字段为 `state`、`value`、`kind`、`source`、`explicit`、`reason`。状态为 `resolved`、`unset` 或 `needs_game` 时均返回 0。后两种状态的值和结构为空，已选定的输入来源仍会保留。语法、类型或依赖错误返回非零并清空结果
+- `config_read <键> <输出变量>` 读取标量，`config_read_array <键> <输出数组>` 读取数组或参数列表并完整替换输出。可选项未设置时分别得到空字符串和空数组。缺少游戏上下文、违反 `--required` 或配置错误时退出。要求非空的数组至少有一个元素
+- `config_is_true <键>` 读取已声明的布尔值。`config_test_bool <键> <输出变量>` 将布尔值写回，配置错误通过返回码报告。`config_is_active <键> <输出变量>` 检查声明的 `--when` 条件
+- `config_is_explicit <键>` 只检查所选视图中是否有显式输入，运行时覆盖也算显式输入。`config_keys <输出数组> [effective|explicit] [前缀]` 列出具体键，`effective` 还包含已声明的具体键。`config_schema_keys` 枚举声明（含 `命名空间.*`），`config_schema_read <键> <输出关联数组>` 读取匹配的声明
+- `config_override <键> <值> [来源] [scalar|array]` 登记运行时覆盖，模板字符按字面保留。`config_clear_override <键>` 清除覆盖并恢复文件值或默认值。引导和全局专用键由加载器管理
+- `config_validate [前缀...]` 检查当前适用的声明和必需值，多个前缀取并集，无匹配声明时报错。未加载游戏时允许暂缓需要游戏上下文的项
 
 缺失、空字符串、`false`、空数组互不等价。标量仍允许转换，如 `"1"` 可用于整数配置；数组不能用于标量类型。引号包裹的内容始终是标量，不根据去掉引号后的内容再次推断数组。布尔拼写错误会报错，整数按十进制规范化，相对路径以项目根目录为基准。数组支持 `[a, b]` 与 `(a b)`，仅支持一维字符串和方括号末尾逗号，不执行 shell 表达式。数组在输入时完整校验，配置解析保留文件行号，格式错误或文件不可读时终止。
 
@@ -67,9 +71,9 @@ config_declare plugin.limits.special.count uint --default 1
 
 `load_global_config` 先读引导配置确定 `CONFIG_DIR`，再读全局配置并解析目录变量。目录仍允许环境覆盖。`load_game_config <游戏名>` 优先从游戏实例取 `runner.name`，否则继承全局值。显式空名称跳过预设。加载过程只读取配置，安装检查由具体命令发起。
 
-普通模板读取选定 runner 和游戏配置合并后的有效值。全局专用键及其引用链使用全局快照，引导专用键只能读取引导值。`runner.name` 在读取预设前解析并保留原来源。模板语法与转义见[使用指南](USAGE.md#模板与转义)。
+普通模板读取选定 runner 和游戏配置合并后的有效值。引导和全局分别保存加载时的快照，专用键的引用沿用其视图。`runner.name` 在读取预设前解析并保留原来源。模板语法与转义见[使用指南](USAGE.md#模板与转义)。
 
-位置检查使用每层原始键和行号，覆盖或 `--when` 条件不会隐藏放错层的键。游戏实现注册新声明之后，加载器会复查引导和全局配置。`--in` 约束文件来源，默认值、环境覆盖和 `config_set` 的程序派生值按各自规则处理。
+位置检查使用每层原始键和行号，覆盖或 `--when` 条件不会隐藏放错层的键。游戏实现注册新声明之后，加载器会复查引导和全局配置。`--in` 约束文件来源，默认值、环境覆盖和 `config_override` 的程序派生值按各自规则处理。
 
 `config_require <键> [value|file|dir|executable]` 只检查本次操作的存在性要求。启动调用 `config_require_launch`，仅提供 `runner.protonpath` 时由它查找 Proton 并派生 `runner.exe`；离线命令可单独调用 `config_require_game_paths`，无需 runner。
 

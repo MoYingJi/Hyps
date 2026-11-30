@@ -13,9 +13,9 @@ feat_xwin_watch_kill_load_config() {
     config_is_true features.xwin_watch_kill.enabled || return 0
 
     # 目标进程来自 Launch Plan 记录的 LP_PID，无需配置进程名或 pgrep 参数
-    config_validate features.xwin_watch_kill
+    config_validate features.xwin_watch_kill || return $?
 
-    config_set features.xwin_watch.enabled true
+    config_override features.xwin_watch.enabled true
     xwin_watch_on closed feat_xwin_watch_kill_on_closed
 }
 

@@ -63,7 +63,8 @@ declare -gA _DXVK_OPTION_LINES=() _DXVK_OPTION_SOURCES=() _DXVK_OPTION_CONFLICTS
 env_encode_nvapi_drs() {
     local key drs_value
     local -n result="$2"
-    local drs_settings=()
+    local -a drs_settings=() keys=()
+    config_keys keys explicit dxvk.nvapi.drs
     config_read_array dxvk.nvapi.drs.settings drs_settings
 
     while IFS= read -r key; do
@@ -72,7 +73,7 @@ env_encode_nvapi_drs() {
             config_read "$key" drs_value
             drs_settings+=("${key#dxvk.nvapi.drs.}=$drs_value")
         fi
-    done < <(printf '%s\n' "${!CONFIG[@]}" | LC_ALL=C sort)
+    done < <(printf '%s\n' "${keys[@]}" | LC_ALL=C sort)
 
     local IFS=,
     #shellcheck disable=SC2034 # 通过 nameref 写回调用方
@@ -106,14 +107,24 @@ _dxvk_config_option_line() {
 }
 
 _dxvk_config_has_user_option() {
-    [[ "$1" != file ]] && config_has "dxvk.config.$1"
+    [[ "$1" != file ]] && config_is_explicit "dxvk.config.$1"
 }
 
 _dxvk_gpu_identity_read() {
     local api="$1" preset key="dxvk.gpu_identity.$1.preset"
     [[ "$api" == dxgi || "$api" == d3d9 ]] || return 1
-    config_has "$key" || return 1
-    config_read "$key" preset || return $?
+    config_is_explicit "$key" || return 1
+    local -A preset_result=()
+    config_resolve "$key" preset_result || return 2
+    [[ "${preset_result[state]}" == resolved ]] || {
+        log_error config "${preset_result[reason]}"
+        return 2
+    }
+    preset="${preset_result[value]}"
+    if [[ $# -eq 3 ]]; then
+        local -n _dxvk_gpu_source_out="$3"
+        _dxvk_gpu_source_out="${preset_result[source]}"
+    fi
     local -A identity=()
     gpu_preset_read "$preset" identity || return $?
 
@@ -153,21 +164,33 @@ _dxvk_config_registration_result() {
     fi
 
     local _dxvk_result_key=env.DXVK_CONFIG _dxvk_result_source _dxvk_result_value
-    if ! config_has "$_dxvk_result_key"; then
+    local -A option_result=()
+    if ! config_is_explicit "$_dxvk_result_key"; then
         if _dxvk_config_has_user_option "$1"; then
             _dxvk_result_key="dxvk.config.$1"
-            config_read "$_dxvk_result_key" _dxvk_result_value || return $?
+            config_resolve "$_dxvk_result_key" option_result || return 1
+            _dxvk_result_value="${option_result[value]}"
+            _dxvk_result_source="${option_result[source]}"
         else
             local _dxvk_result_api="${1%%.*}" _dxvk_result_option="${1#*.}"
             local -A _dxvk_result_identity=()
-            _dxvk_gpu_identity_read "$_dxvk_result_api" _dxvk_result_identity || return 0
+            local preset_rc=0
+            _dxvk_gpu_identity_read "$_dxvk_result_api" _dxvk_result_identity _dxvk_result_source || preset_rc=$?
+            [[ "$preset_rc" -ne 1 ]] || return 0
+            [[ "$preset_rc" -eq 0 ]] || return 1
             [[ -n "${_dxvk_result_identity[$_dxvk_result_option]+exists}" ]] || return 0
             _dxvk_result_key="dxvk.gpu_identity.$_dxvk_result_api.preset"
             _dxvk_result_value="${_dxvk_result_identity[$_dxvk_result_option]}"
         fi
         _dxvk_result_out["value"]="$_dxvk_result_value"
+    else
+        config_resolve "$_dxvk_result_key" option_result || return 1
+        _dxvk_result_source="${option_result[source]}"
     fi
-    config_source "$_dxvk_result_key" _dxvk_result_source || return $?
+    if [[ "${option_result[state]:-resolved}" != resolved ]]; then
+        log_error config "${option_result[reason]}"
+        return 1
+    fi
     _dxvk_result_out["status"]=shadowed
     _dxvk_result_out["key"]="$_dxvk_result_key"
     _dxvk_result_out["source"]="$_dxvk_result_source"
@@ -198,7 +221,9 @@ dxvk_config_add_option() {
 dxvk_config_finalize() {
     local key option value line api field preset_used source="" registered_source=""
     local -A options=() preset_options=()
-    while IFS= read -r key; do
+    local -a keys=()
+    config_keys keys explicit dxvk.config
+    for key in "${keys[@]}"; do
         [[ "$key" == dxvk.config.* ]] || continue
         [[ "$key" != dxvk.config.file ]] || continue
         config_read "$key" value || continue
@@ -206,14 +231,17 @@ dxvk_config_finalize() {
         _dxvk_config_option_line "$option" "$value" line
         options["$option"]="$line"
         source="dxvk.config.*"
-    done < <(printf '%s\n' "${!CONFIG[@]}")
+    done
 
     if [[ -n "${ENV_PRIORITY[DXVK_CONFIG]+exists}" ]] && (( ENV_PRIORITY[DXVK_CONFIG] >= 20 )); then
         return 0
     fi
 
     for api in dxgi d3d9; do
-        _dxvk_gpu_identity_read "$api" preset_options || continue
+        local preset_rc=0
+        _dxvk_gpu_identity_read "$api" preset_options || preset_rc=$?
+        [[ "$preset_rc" -ne 1 ]] || continue
+        [[ "$preset_rc" -eq 0 ]] || return 1
         preset_used=false
         for field in "${!preset_options[@]}"; do
             option="$api.$field"
@@ -248,10 +276,12 @@ dxvk_config_finalize() {
 
 _dxvk_env_load_config() {
     local key
-    while IFS= read -r key; do
+    local -a keys=()
+    config_keys keys explicit nvapi
+    for key in "${keys[@]}"; do
         [[ "$key" != nvapi.* ]] || die 1 dxvk-config "配置项 '$key' 已迁移到 'dxvk.nvapi.*'，请更新配置"
-    done < <(printf '%s\n' "${!CONFIG[@]}")
-    if config_has dxvk.config.file; then
+    done
+    if config_is_explicit dxvk.config.file; then
         config_require dxvk.config.file file
     fi
 }

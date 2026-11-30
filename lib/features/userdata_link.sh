@@ -5,10 +5,10 @@ source "$SCRIPT_DIR/libs.sh"
 
 #shellcheck disable=SC2034
 userdata_link_default_screenshots() {
-    local -n result="$1"
+    local -n _default_out="$1"
     local pictures
     pictures="$(xdg-user-dir PICTURES)" || return 1
-    result="$pictures/HypsScreenshots"
+    _default_out["value"]="$pictures/HypsScreenshots"
 }
 
 config_declare features.userdata_link.enabled bool --default false

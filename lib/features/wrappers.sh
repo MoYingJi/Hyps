@@ -8,13 +8,17 @@ source "$SCRIPT_DIR/config/environment.sh"
 #shellcheck source=../launch/plan.sh
 source "$SCRIPT_DIR/launch/plan.sh"
 
+#shellcheck disable=SC2034 # 通过 nameref 写回调用方
 wrapper_default_systemd_unit() {
-    [[ -n "${CONFIG_GAME_NAME:-}" ]] || return 3
-    local -n result="$1"
+    local -n _default_out="$1"
+    local -A dependency=()
+    config_resolve game.name dependency "$2" || return 1
+    _default_out["state"]="${dependency[state]}"
+    _default_out["reason"]="${dependency[reason]}"
+    [[ "${dependency[state]}" == resolved ]] || return 0
     local escaped
-    escaped="$(systemd-escape -- "hyps-$CONFIG_GAME_NAME")" || return 1
-    #shellcheck disable=SC2034 # 通过 nameref 写回调用方
-    result="app-hyps-$escaped"
+    escaped="$(systemd-escape -- "hyps-${dependency[value]}")" || return 1
+    _default_out["value"]="app-hyps-$escaped"
 }
 
 config_declare mangohud.enabled bool --default false
@@ -54,7 +58,7 @@ wrapper_load_config() {
     if config_is_true gamescope.enabled && config_is_true mangohud.enabled; then
         log_warn wrapper "Gamescope 搭配 MangoHud 使用，换用 '--mangoapp' 参数"
         gamescope_args+=("--mangoapp")
-        config_set mangohud.enabled false
+        config_override mangohud.enabled false
     fi
 
     # MangoHud
@@ -90,23 +94,23 @@ wrapper_load_config() {
         local taskset_args=()
 
         local taskset_config_count=0
-        config_has taskset.args && ((taskset_config_count++))
-        config_has taskset.cpus && ((taskset_config_count++))
-        config_has taskset.mask && ((taskset_config_count++))
+        config_is_explicit taskset.args && ((taskset_config_count++))
+        config_is_explicit taskset.cpus && ((taskset_config_count++))
+        config_is_explicit taskset.mask && ((taskset_config_count++))
         [[ $taskset_config_count -gt 1 ]] && die 1 wrapper "taskset.args、taskset.cpus、taskset.mask 不能同时设置"
         [[ $taskset_config_count -eq 0 ]] && die 1 wrapper "taskset.enabled 为 true 时，必须设置 taskset.args、taskset.cpus、taskset.mask 任选其一"
 
-        if config_has taskset.args; then
+        if config_is_explicit taskset.args; then
             config_read_array taskset.args taskset_args
         fi
 
-        if config_has taskset.cpus; then
+        if config_is_explicit taskset.cpus; then
             local cpus=()
             config_read_array taskset.cpus cpus
             taskset_args+=("--cpu-list" "$(IFS=,; echo "${cpus[*]}")")
         fi
 
-        if config_has taskset.mask; then
+        if config_is_explicit taskset.mask; then
             local taskset_mask
             config_read taskset.mask taskset_mask
             taskset_args+=("--mask" "$taskset_mask")

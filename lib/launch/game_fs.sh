@@ -27,7 +27,7 @@ _game_fs_require_install() {
 
 # 解析 exe / install / cwd
 # 至少需要 game.exe 或 game.install_dir
-# 结果写入 GAME_FS，并写回 CONFIG[game.exe] / CONFIG[game.cwd]
+# 结果写入 GAME_FS，并为 game.exe / game.cwd 登记运行时覆盖
 game_fs_resolve_paths() {
     local config_exe config_install config_cwd
     local exe="" install=""
@@ -178,8 +178,8 @@ game_fs_resolve_paths() {
     fi
     GAME_FS[game_cwd_install]="$cwd"
 
-    config_set game.exe "$exe"
-    config_set game.cwd "$cwd"
+    config_override game.exe "$exe"
+    config_override game.cwd "$cwd"
 }
 
 # 将 install 在 lower 中的偏移拼到 overlay 视图根上
@@ -214,7 +214,7 @@ game_fs_init_overlay() {
     GAME_FS[overlay_backend]="$backend"
 
     local lower
-    if config_has overlay.lower; then
+    if config_is_explicit overlay.lower; then
         config_read overlay.lower lower
         [ -n "$lower" ] || {
             log_error game-fs "配置项 'overlay.lower' 不能为空"
@@ -237,15 +237,15 @@ game_fs_init_overlay() {
     overlay_dir="$(realpath -m -- "$overlay_dir")/$GAME_NAME"
 
     local mount upper work
-    if config_has overlay.mount; then
+    if config_is_explicit overlay.mount; then
         config_read overlay.mount mount
     fi
     [ -n "${mount:-}" ] || mount="$overlay_dir/mount"
-    if config_has overlay.upper; then
+    if config_is_explicit overlay.upper; then
         config_read overlay.upper upper
     fi
     [ -n "${upper:-}" ] || upper="$overlay_dir/upper"
-    if config_has overlay.work; then
+    if config_is_explicit overlay.work; then
         config_read overlay.work work
     fi
     [ -n "${work:-}" ] || work="$overlay_dir/work"

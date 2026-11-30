@@ -39,7 +39,7 @@ build_read_args() {
     read_env_args args input_source "$@" || status=$?
     case "$status" in
         0)
-            if config_has "$config_key"; then
+            if config_is_explicit "$config_key"; then
                 log_debug build "$input_source 已设置，$config_key 配置项将被忽略"
             fi
             ;;

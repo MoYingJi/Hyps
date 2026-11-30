@@ -5,6 +5,8 @@ __INIT_CHECK_SH_LOADED=1
 
 #shellcheck source=../libs.sh
 source "$SCRIPT_DIR/libs.sh"
+#shellcheck source=../config.sh
+source "$SCRIPT_DIR/config.sh"
 
 # 初始化：基础环境检测
 # 检查结果逐条记录，最后按分组输出报表
@@ -238,17 +240,13 @@ init_check_runner() {
 # 与 lib/config.sh 一致：runner.exe 可以省略，此时由 runner.protonpath 推导为 <proton>/proton
 # 在子 shell 合并单份预设，以便模板可以引用同一预设中的其他键
 _init_probe_runner_file() (
-    config_parse_to_temp "$1" || return 1
-    config_check_placement runner TEMP_CONFIG_SOURCE || return 1
-    config_merge TEMP_CONFIG TEMP_CONFIG_SOURCE TEMP_CONFIG_KIND
+    config_load_runner_preset "$1" || return 1
 
-    local exe proton deferred
-    #shellcheck disable=SC2034 # 预设诊断只需要值和上下文状态
-    local source
-    _config_resolve runner.exe exe source '' deferred || [[ $? -eq 3 ]] || return 1
-    [[ "$deferred" != true ]] || return 3
-    _config_resolve runner.protonpath proton source '' deferred || [[ $? -eq 3 ]] || return 1
-    [[ "$deferred" != true ]] || return 3
+    local -A exe_result=() proton_result=()
+    config_resolve runner.exe exe_result || return 1
+    config_resolve runner.protonpath proton_result || return 1
+    [[ "${exe_result[state]}" != needs_game && "${proton_result[state]}" != needs_game ]] || return 3
+    local exe="${exe_result[value]}" proton="${proton_result[value]}"
     local proton_dir=""
     local -a problems=()
 

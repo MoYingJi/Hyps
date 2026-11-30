@@ -216,28 +216,29 @@ _environment_candidate() {
 _environment_collect_binding() {
     local -n _env_collect_fields="$1"
     local _env_collect_key="${_env_collect_fields[key]}" _env_collect_name="${_env_collect_fields[name]}"
-    local _env_collect_value _env_collect_source _env_collect_kind _env_collect_rc=0 _env_collect_rank=10
+    local _env_collect_active _env_collect_rank=10
+    local -A _env_collect_result=()
     [[ -z "${ENV_RESERVED[$_env_collect_name]:-}" ]] || return 0
     _ENV_TARGETS["$_env_collect_name"]=1
     if [[ -n "${_env_collect_fields[when]}" ]]; then
-        local _env_collect_condition
-        _config_schema_key "${_env_collect_fields[when]}" _env_collect_condition
-        [[ "${CONFIG_SCHEMA[$_env_collect_condition.type]:-}" == bool ]] ||
-            die 1 environment "环境绑定的条件 '${_env_collect_fields[when]}' 必须声明为 bool"
-        config_is_true "${_env_collect_fields[when]}" || return 0
+        config_test_bool "${_env_collect_fields[when]}" _env_collect_active || return 1
+        [[ "$_env_collect_active" == true ]] || return 0
     fi
-    _config_schema_active "$_env_collect_key" || return 0
-    _config_resolve "$_env_collect_key" _env_collect_value _env_collect_source _env_collect_kind || _env_collect_rc=$?
-    [[ "$_env_collect_rc" -ne 3 ]] || return 0
-    [[ "$_env_collect_rc" -eq 0 ]] || return "$_env_collect_rc"
-    if config_has "$_env_collect_key"; then
+    config_is_active "$_env_collect_key" _env_collect_active || return 1
+    [[ "$_env_collect_active" == true ]] || return 0
+    config_resolve "$_env_collect_key" _env_collect_result || return 1
+    case "${_env_collect_result[state]}" in
+        unset) return 0 ;;
+        needs_game) log_error environment "${_env_collect_result[reason]}"; return 1 ;;
+    esac
+    if [[ "${_env_collect_result[explicit]}" == true ]]; then
         _env_collect_rank=20
         [[ "$_env_collect_key" != env.* ]] || _env_collect_rank=30
     fi
     [[ "${_env_collect_fields[policy]}" != replace ]] || _env_collect_rank=50
-    _environment_candidate "$_env_collect_name" "$_env_collect_value" \
-        "$_env_collect_key ($_env_collect_source)" "$_env_collect_rank" \
-        "${_env_collect_fields[encode]}" "$_env_collect_key" "${_env_collect_fields[check]}" "$_env_collect_kind"
+    _environment_candidate "$_env_collect_name" "${_env_collect_result[value]}" \
+        "$_env_collect_key (${_env_collect_result[source]})" "$_env_collect_rank" \
+        "${_env_collect_fields[encode]}" "$_env_collect_key" "${_env_collect_fields[check]}" "${_env_collect_result[kind]}"
 }
 
 # 动态绑定由只读 provider 在解析时提供，不修改注册表
@@ -255,7 +256,8 @@ environment_resolve() {
     _ENV_CANDIDATES=() _ENV_TOP_RANK=() _ENV_TOP_IDS=() _ENV_TARGETS=()
     _ENV_CANDIDATE_COUNT=0
     local id field key name fn value source encoder check
-    local -A binding_fields=() handled=() env_keys=()
+    local -A binding_fields=() handled=()
+    local -a env_keys=()
     for id in "${ENV_BINDING_KEYS[@]}"; do
         for field in key name encode when check policy; do
             binding_fields["$field"]="${ENV_BINDINGS[$id.$field]}"
@@ -263,10 +265,9 @@ environment_resolve() {
         handled["${binding_fields[key]}"]=1
         _environment_collect_binding binding_fields || return 1
     done
-    for key in "${CONFIG_SCHEMA_KEYS[@]}" "${!CONFIG[@]}"; do
-        [[ "$key" != env.* ]] || env_keys["$key"]=1
-    done
-    for key in "${!env_keys[@]}"; do
+    config_keys env_keys effective env
+    for key in "${env_keys[@]}"; do
+        [[ "$key" == env.* ]] || continue
         [[ -z "${handled[$key]:-}" ]] || continue
         environment_offer "$key" "${key#env.}" || return 1
     done

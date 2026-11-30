@@ -22,13 +22,29 @@ _config_normalize() {
     _cfg_type="${CONFIG_SCHEMA[$_cfg_type_schema.type]:-string}"
     local _cfg_type_valid=true _cfg_type_choice
     local -a _cfg_type_choices=()
-    _config_value_validate "$_cfg_type_value" "$_cfg_type_kind" "$_cfg_type_origin 配置项 '$_cfg_type_key'"
-    if [[ "$_cfg_type_kind" == array ]]; then
-        case "$_cfg_type" in
-            array | args | 'string|array') return 0 ;;
-            *) die 1 config "配置项 '$_cfg_type_key' 不接受数组，要求类型 '$_cfg_type' ($_cfg_type_origin)" ;;
-        esac
-    fi
+    case "$_cfg_type_kind" in
+        scalar) ;;
+        array)
+            case "$_cfg_type" in
+                array | args | 'string|array') ;;
+                *)
+                    log_error config "配置项 '$_cfg_type_key' 不接受数组，要求类型 '$_cfg_type' ($_cfg_type_origin)"
+                    return 1
+                    ;;
+            esac
+            local -a _cfg_type_elements=()
+            parse_array "$_cfg_type_value" _cfg_type_elements || {
+                log_error config "配置项 '$_cfg_type_key' 的数组格式错误 ($_cfg_type_origin)"
+                return 1
+            }
+            format_array _cfg_type_value "${_cfg_type_elements[@]}"
+            return 0
+            ;;
+        *)
+            log_error config "配置项 '$_cfg_type_key' 的值结构 '$_cfg_type_kind' 无效 ($_cfg_type_origin)"
+            return 1
+            ;;
+    esac
     case "$_cfg_type" in
         string | 'string|array' | args) ;;
         bool)
@@ -63,18 +79,18 @@ _config_normalize() {
                 case "$_cfg_type_value" in
                     \~ | \~/*)
                         [[ -n "${HOME:-}" ]] ||
-                            die 1 config "配置项 '$_cfg_type_key' 无法展开 '~'：HOME 未设置 ($_cfg_type_origin)"
+                            { log_error config "配置项 '$_cfg_type_key' 无法展开 '~'：HOME 未设置 ($_cfg_type_origin)"; return 1; }
                         _cfg_type_value="$HOME${_cfg_type_value#\~}"
                         ;;
                     \~*)
-                        die 1 config "配置项 '$_cfg_type_key' 不支持 '~user' 形式：'$_cfg_type_value' ($_cfg_type_origin)"
+                        { log_error config "配置项 '$_cfg_type_key' 不支持 '~user' 形式：'$_cfg_type_value' ($_cfg_type_origin)"; return 1; }
                         ;;
                 esac
                 # 相对路径固定以项目根目录为基准，不受命令当前目录影响
                 [[ "$_cfg_type_value" == /* ]] ||
                     _cfg_type_value="$PROJECT_ROOT/$_cfg_type_value"
                 IFS= read -r -d '' _cfg_type_value < <(realpath -zm -- "$_cfg_type_value") ||
-                    die 1 config "无法解析配置项 '$_cfg_type_key' 的路径"
+                    { log_error config "无法解析配置项 '$_cfg_type_key' 的路径"; return 1; }
             fi
             ;;
         array) _cfg_type_valid=false ;;
@@ -90,5 +106,5 @@ _config_normalize() {
             ;;
     esac
     [[ "$_cfg_type_valid" == true ]] ||
-        die 1 config "配置项 '$_cfg_type_key' 的值 '$_cfg_type_value' 不符合类型 '$_cfg_type' ($_cfg_type_origin)"
+        { log_error config "配置项 '$_cfg_type_key' 的值 '$_cfg_type_value' 不符合类型 '$_cfg_type' ($_cfg_type_origin)"; return 1; }
 }

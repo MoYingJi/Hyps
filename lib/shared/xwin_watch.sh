@@ -38,7 +38,7 @@ feat_xwin_watch_load_config() {
         return 0
     fi
 
-    config_validate features.xwin_watch
+    config_validate features.xwin_watch || return $?
     config_require features.xwin_watch.window_name
 
     register_hook pre_start feat_xwin_watch_prepare

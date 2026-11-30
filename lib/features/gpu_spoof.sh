@@ -54,17 +54,20 @@ env_bind env.GPUSPOOF_LOG GPUSPOOF_LOG --policy replace --when features.gpu_spoo
 
 feat_gpu_spoof_validate_enabled() {
     [[ "$1" == true ]] || return 0
-    if config_has features.gpu_spoof.vendor_id; then
-        config_has features.gpu_spoof.device_id || die 1 gpu-spoof "vendor_id 和 device_id 必须成对设置"
-    elif config_has features.gpu_spoof.device_id; then
-        die 1 gpu-spoof "vendor_id 和 device_id 必须成对设置"
+    local has_vendor=false has_device=false
+    config_is_explicit features.gpu_spoof.vendor_id && has_vendor=true
+    config_is_explicit features.gpu_spoof.device_id && has_device=true
+    if [[ "$has_vendor" != "$has_device" ]]; then
+        log_error gpu-spoof "vendor_id 和 device_id 必须成对设置"
+        return 1
     fi
 
     local key
     for key in preset name vendor_id driver_name driver_id driver_version; do
-        config_has "features.gpu_spoof.$key" && return 0
+        config_is_explicit "features.gpu_spoof.$key" && return 0
     done
-    die 1 gpu-spoof "请设置 preset、name、一对 PCI ID 或驱动字段"
+    log_error gpu-spoof "请设置 preset、name、一对 PCI ID 或驱动字段"
+    return 1
 }
 
 feat_gpu_spoof_validate_name() {
@@ -181,10 +184,10 @@ feat_gpu_spoof_load_config() {
         vendor_id="${preset_identity[vendor_id]}"
         device_id="${preset_identity[device_id]}"
     fi
-    if config_has features.gpu_spoof.name; then
+    if config_is_explicit features.gpu_spoof.name; then
         config_read features.gpu_spoof.name name
     fi
-    if config_has features.gpu_spoof.vendor_id; then
+    if config_is_explicit features.gpu_spoof.vendor_id; then
         config_read features.gpu_spoof.vendor_id vendor_id
         config_read features.gpu_spoof.device_id device_id
         printf -v vendor_id '0x%04x' "$((16#${vendor_id:2}))"
@@ -204,14 +207,14 @@ feat_gpu_spoof_load_config() {
         off) log_target="" ;;
     esac
 
-    config_set env.GPUSPOOF_NAME "$name"
-    config_set env.GPUSPOOF_VENDOR_ID "$vendor_id"
-    config_set env.GPUSPOOF_DEVICE_ID "$device_id"
-    config_set env.GPUSPOOF_DRIVER_NAME "$driver_name"
-    config_set env.GPUSPOOF_DRIVER_ID "$driver_id"
-    config_set env.GPUSPOOF_DRIVER_VERSION "$driver_version"
-    config_set env.GPUSPOOF_PROC "${process_list%$'\n'}"
-    config_set env.GPUSPOOF_LOG "$log_target"
+    config_override env.GPUSPOOF_NAME "$name"
+    config_override env.GPUSPOOF_VENDOR_ID "$vendor_id"
+    config_override env.GPUSPOOF_DEVICE_ID "$device_id"
+    config_override env.GPUSPOOF_DRIVER_NAME "$driver_name"
+    config_override env.GPUSPOOF_DRIVER_ID "$driver_id"
+    config_override env.GPUSPOOF_DRIVER_VERSION "$driver_version"
+    config_override env.GPUSPOOF_PROC "${process_list%$'\n'}"
+    config_override env.GPUSPOOF_LOG "$log_target"
     vulkan_layer_add "$GPU_SPOOF_LAYER_NAME"
 
     if config_is_true features.gpu_spoof.dxvk_report_real; then

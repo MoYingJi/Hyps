@@ -69,61 +69,66 @@ _config_command_prepare() {
 
 command_config_schema() {
     _config_command_prepare schema "$@" || return $?
-    local key namespace default_value
-    local -a schema_keys=("${CONFIG_SCHEMA_KEYS[@]}")
-    for namespace in "${CONFIG_NAMESPACE_KEYS[@]}"; do
-        schema_keys+=("$namespace.*")
-    done
+    local key default_value
+    local -a schema_keys=()
+    local -A schema=()
+    config_schema_keys schema_keys
     for key in "${schema_keys[@]}"; do
         [[ -z "$CONFIG_COMMAND_PREFIX" || "$key" == "$CONFIG_COMMAND_PREFIX" ||
            "$key" == "$CONFIG_COMMAND_PREFIX".* ||
            ( "$key" == *'.*' && "$CONFIG_COMMAND_PREFIX" == "${key%.*}".* ) ]] || continue
-        default_value="${CONFIG_SCHEMA[$key.default]-未设置}"
-        if [[ -n "${CONFIG_SCHEMA[$key.default-fn]:-}" ]]; then
-            default_value="由 ${CONFIG_SCHEMA[$key.default-fn]} 计算"
+        config_schema_read "$key" schema || return 1
+        default_value="${schema[default]-未设置}"
+        if [[ -n "${schema[default-fn]:-}" ]]; then
+            default_value="由 ${schema[default-fn]} 计算"
         fi
         printf '%s [%s]\n' "$(style_quote bright_blue,bold "$key")" \
-            "$(style_quote cyan "${CONFIG_SCHEMA[$key.type]}")"
+            "$(style_quote cyan "${schema[type]}")"
         if [[ "$key" == *'.*' ]]; then
             printf '  %s\n' "$(style_quote bright_black '开放命名空间，仅检查实际出现的成员')"
         else
             printf '  %s %s\n' "$(style_quote bright_black '默认值:')" "$default_value"
         fi
-        printf '  %s %s\n' "$(style_quote bright_black '允许的位置:')" "${CONFIG_SCHEMA[$key.in]}"
-        [[ -z "${CONFIG_SCHEMA[$key.choices]:-}" ]] ||
-            printf '  %s %s\n' "$(style_quote bright_black '可选值:')" "${CONFIG_SCHEMA[$key.choices]}"
-        [[ -z "${CONFIG_SCHEMA[$key.when]:-}" ]] ||
-            printf '  %s %s\n' "$(style_quote bright_black '条件:')" "${CONFIG_SCHEMA[$key.when]}"
-        [[ "${CONFIG_SCHEMA[$key.required]:-}" != true ]] ||
+        printf '  %s %s\n' "$(style_quote bright_black '允许的位置:')" "${schema[in]}"
+        [[ -z "${schema[choices]:-}" ]] ||
+            printf '  %s %s\n' "$(style_quote bright_black '可选值:')" "${schema[choices]}"
+        [[ -z "${schema[when]:-}" ]] ||
+            printf '  %s %s\n' "$(style_quote bright_black '条件:')" "${schema[when]}"
+        [[ "${schema[required]:-}" != true ]] ||
             printf '  %s\n' "$(style_quote yellow '必需: 是')"
-        [[ -z "${CONFIG_SCHEMA[$key.description]:-}" ]] ||
-            printf '  %s %s\n' "$(style_quote bright_black '说明:')" "${CONFIG_SCHEMA[$key.description]}"
+        [[ -z "${schema[description]:-}" ]] ||
+            printf '  %s %s\n' "$(style_quote bright_black '说明:')" "${schema[description]}"
     done
     return 0
 }
 
 command_config_show() {
     _config_command_prepare show "$@" || return $?
-    local key value origin rc value_style
-    local -A keys=()
-    for key in "${!CONFIG[@]}" "${CONFIG_SCHEMA_KEYS[@]}"; do
-        keys["$key"]=1
-    done
+    local key value origin active value_style
+    local -a keys=()
+    local -A result=()
+    config_keys keys effective "$CONFIG_COMMAND_PREFIX"
     while IFS= read -r key; do
-        [[ -z "$CONFIG_COMMAND_PREFIX" || "$key" == "$CONFIG_COMMAND_PREFIX" ||
-           "$key" == "$CONFIG_COMMAND_PREFIX".* ]] || continue
-        _config_schema_active "$key" || continue
-        rc=0
-        _config_resolve "$key" value origin || rc=$?
-        [[ "$rc" -eq 0 || "$rc" -eq 3 ]] || return "$rc"
-        value_style=green
-        [[ "$rc" -ne 3 ]] || value_style=bright_black
+        [[ -n "$key" ]] || continue
+        config_is_active "$key" active partial || return 1
+        [[ "$active" == true ]] || continue
+        config_resolve "$key" result || return 1
+        value="${result[value]}" origin="${result[source]}" value_style=green
+        case "${result[state]}" in
+            unset) value='<未设置>' ;;
+            needs_game) value='<需要游戏上下文>' ;;
+            resolved)
+                [[ "${result[kind]}" != scalar || -n "$value" ]] || value='""'
+                ;;
+        esac
+        [[ "${result[state]}" == resolved ]] || value_style=bright_black
+        origin="${origin:-${result[reason]}}"
         if [[ "$value" == *[$'\n\t\r\b\f']* ]]; then
             format_quoted_string value "$value"
         fi
         printf '%s = %s\t%s\n' "$(style_quote bright_blue "$key")" \
             "$(style_quote "$value_style" "$value")" "$(style_quote bright_black "# $origin")"
-    done < <(printf '%s\n' "${!keys[@]}" | LC_ALL=C sort)
+    done < <(printf '%s\n' "${keys[@]}" | LC_ALL=C sort)
 }
 
 command_config_check() {
@@ -134,11 +139,13 @@ command_config_check() {
         config_validate || return $?
     fi
     local key
-    for key in "${!CONFIG[@]}"; do
-        [[ -z "$CONFIG_COMMAND_PREFIX" || "$key" == "$CONFIG_COMMAND_PREFIX" ||
-           "$key" == "$CONFIG_COMMAND_PREFIX".* ]] || continue
+    local -a keys=()
+    local -A input=()
+    config_keys keys explicit "$CONFIG_COMMAND_PREFIX"
+    for key in "${keys[@]}"; do
         config_is_declared "$key" && continue
-        log_warn config "配置项 '$key' 尚未声明 (${CONFIG_SOURCE[$key]:-运行时})"
+        _config_input "$key" effective input || continue
+        log_warn config "配置项 '$key' 尚未声明 (${input[source]})"
     done
     printf '%s\n' "$(style_quote green,bold '配置检查通过')"
 }

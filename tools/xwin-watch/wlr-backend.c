@@ -79,6 +79,10 @@ static void wlr_manager_toplevel(void *data, struct zwlr_foreign_toplevel_manage
     (void)data;
     (void)manager;
     wlr_toplevel_t *node = calloc(1, sizeof(wlr_toplevel_t));
+    if (!node) {
+        zwlr_foreign_toplevel_handle_v1_destroy(toplevel);
+        return;
+    }
     node->handle = toplevel;
     node->next = g_wlr_toplevels;
     g_wlr_toplevels = node;

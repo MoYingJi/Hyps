@@ -105,6 +105,10 @@ static const struct org_kde_plasma_window_listener plasma_window_listener = {
 
 static void plasma_add_window(struct org_kde_plasma_window *window) {
     plasma_toplevel_t *node = calloc(1, sizeof(plasma_toplevel_t));
+    if (!node) {
+        org_kde_plasma_window_destroy(window);
+        return;
+    }
     node->handle = window;
     node->next = g_plasma_toplevels;
     g_plasma_toplevels = node;

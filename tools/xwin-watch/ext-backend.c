@@ -57,6 +57,10 @@ static void ext_list_toplevel(void *data, struct ext_foreign_toplevel_list_v1 *l
     (void)data;
     (void)list;
     ext_toplevel_t *node = calloc(1, sizeof(ext_toplevel_t));
+    if (!node) {
+        ext_foreign_toplevel_handle_v1_destroy(toplevel);
+        return;
+    }
     node->handle = toplevel;
     node->next = g_ext_toplevels;
     g_ext_toplevels = node;

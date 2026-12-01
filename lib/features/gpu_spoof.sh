@@ -38,7 +38,7 @@ config_declare features.gpu_spoof.driver_id uint --in game-instance --when featu
 config_declare features.gpu_spoof.driver_version uint --in game-instance --when features.gpu_spoof.enabled \
     --validate feat_gpu_spoof_validate_driver_version --description "高级选项，覆盖 Vulkan 报告的驱动版本原始数值"
 config_declare features.gpu_spoof.proc array --in game-instance --when features.gpu_spoof.enabled \
-    --required --validate feat_gpu_spoof_validate_proc --description "允许改写显卡身份的进程文件名"
+    --validate feat_gpu_spoof_validate_proc --description "允许改写显卡身份的进程文件名，未设置时使用 game.exe 的文件名"
 config_declare features.gpu_spoof.log enum --in game-instance --when features.gpu_spoof.enabled \
     --choices stderr,stdout,file,off --default stderr --description "层日志输出目标"
 config_declare features.gpu_spoof.log_file path --in game-instance --when features.gpu_spoof.enabled \
@@ -231,7 +231,13 @@ feat_gpu_spoof_load_config() {
         printf -v select_device_id '0x%04x' "$((16#${select_device_id:2}))"
         target_text="，仅伪装 PCI ID $select_vendor_id:$select_device_id"
     fi
-    config_read_array features.gpu_spoof.proc processes
+    if config_is_explicit features.gpu_spoof.proc; then
+        config_read_array features.gpu_spoof.proc processes
+    else
+        local game_exe
+        game_exe="$(launch_plan_get_game_exe)"
+        processes=("${game_exe##*/}")
+    fi
     printf -v process_list '%s\n' "${processes[@]}"
     config_read features.gpu_spoof.driver_name driver_name
     config_read features.gpu_spoof.driver_id driver_id
@@ -270,7 +276,7 @@ feat_gpu_spoof_load_config() {
     if [[ -z "$identity" && -n "$vendor_id" ]]; then
         identity="$vendor_id:$device_id"
     fi
-    log_info gpu-spoof "伪装显卡: ${identity:-驱动信息}$target_text（层 $GPU_SPOOF_LAYER_NAME）"
+    log_info gpu-spoof "伪装显卡: ${identity:-驱动信息}$target_text，进程 ${processes[*]}（层 $GPU_SPOOF_LAYER_NAME）"
 }
 
 register_hook load_config feat_gpu_spoof_load_config

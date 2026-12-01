@@ -7,11 +7,10 @@
 
 ## 快速配置
 
-在 `games/<游戏名>.conf` 中启用功能，将 `Game.exe` 换成实际进行 Vulkan 渲染的进程文件名。下面的配置只改设备名。
+在 `games/<游戏名>.conf` 中启用功能。进程默认取 `game.exe` 的文件名；若实际进行 Vulkan 渲染的进程不同（如 Endfield 启动时的 `Games.exe` 代理），再用 `proc` 显式指定。下面的配置只改设备名。
 
 ```ini
 features.gpu_spoof.enabled = true
-features.gpu_spoof.proc = ["Game.exe"]
 features.gpu_spoof.name = "NVIDIA GeForce RTX 4090"
 ```
 
@@ -33,7 +32,7 @@ features.gpu_spoof.select_device_id = "0x2860"
 | 键 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `features.gpu_spoof.enabled` | bool | `false` | 总开关 |
-| `features.gpu_spoof.proc` | array | 启用时必填 | 非空的进程文件名列表。匹配完整文件名，ASCII 字母忽略大小写 |
+| `features.gpu_spoof.proc` | array | `game.exe` 的文件名 | 非空的进程文件名列表，显式设置时覆盖默认值。匹配完整文件名，ASCII 字母忽略大小写 |
 | `features.gpu_spoof.preset` | enum | — | 内置显卡型号预设，可选值用 `_Hyps config schema` 查看 |
 | `features.gpu_spoof.name` | string | 预设提供或保留真实值 | 非空设备名，最多 255 字节 |
 | `features.gpu_spoof.vendor_id` / `device_id` | string | 预设提供或保留真实值 | 成对填写，格式为带 `0x` 前缀的一至四位十六进制数 |
@@ -45,7 +44,7 @@ features.gpu_spoof.select_device_id = "0x2860"
 | `features.gpu_spoof.log_file` | path | `${path.data}/gpu-spoof/gpuspoof.log` | `log = "file"` 时追加写入的路径 |
 | `features.gpu_spoof.dxvk_report_real` | bool | `false` | 启动时通过宿主的 `vulkaninfo` 探测真实显卡身份，设置 DXVK 的 DXGI 和 D3D9 选项 |
 
-从旧配置迁移时，把 `target`、`GPUSPOOF_TARGET` 和 `~/.config/gpuspoof.conf` 中的身份设置移到对应的游戏配置，再补上 `proc`。
+从旧配置迁移时，把 `target`、`GPUSPOOF_TARGET` 和 `~/.config/gpuspoof.conf` 中的身份设置移到对应的游戏配置。进程默认取 `game.exe`，需要时再补上 `proc`。
 旧预设 `nvidia`、`nvidia-5090`、`amd`、`intel` 分别对应 `rtx-4090`、`rtx-5090`、`rx-7900-xtx`、`arc-a770`。
 只改设备名的配置保留 `name` 即可。旧的点分 `driver_version` 迁移为驱动对应的原始整数。旧的日志路径迁移到 `log_file`，并将 `log` 设为 `file`。原先通过 `real_*` 手填的 DXVK 身份可迁移到 `dxvk.config.*`。
 

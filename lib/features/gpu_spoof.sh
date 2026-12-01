@@ -27,6 +27,10 @@ config_declare features.gpu_spoof.vendor_id string --in game-instance --when fea
     --validate feat_gpu_spoof_validate_pci_id --description "PCI 厂商 ID，与 device_id 成对设置"
 config_declare features.gpu_spoof.device_id string --in game-instance --when features.gpu_spoof.enabled \
     --validate feat_gpu_spoof_validate_pci_id --description "PCI 设备 ID，与 vendor_id 成对设置"
+config_declare features.gpu_spoof.select_vendor_id string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_pci_id --description "只伪装该真实 PCI 厂商 ID 的显卡，与 select_device_id 成对设置"
+config_declare features.gpu_spoof.select_device_id string --in game-instance --when features.gpu_spoof.enabled \
+    --validate feat_gpu_spoof_validate_pci_id --description "只伪装该真实 PCI 设备 ID 的显卡，与 select_vendor_id 成对设置"
 config_declare features.gpu_spoof.driver_name string --in game-instance --when features.gpu_spoof.enabled \
     --validate feat_gpu_spoof_validate_name --description "高级选项，覆盖 Vulkan 驱动名称"
 config_declare features.gpu_spoof.driver_id uint --in game-instance --when features.gpu_spoof.enabled \
@@ -46,6 +50,8 @@ config_declare features.gpu_spoof.dxvk_report_real bool --in game-instance --whe
 env_bind env.GPUSPOOF_NAME GPUSPOOF_NAME --policy replace --when features.gpu_spoof.enabled
 env_bind env.GPUSPOOF_VENDOR_ID GPUSPOOF_VENDOR_ID --policy replace --when features.gpu_spoof.enabled
 env_bind env.GPUSPOOF_DEVICE_ID GPUSPOOF_DEVICE_ID --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_SELECT_VENDOR_ID GPUSPOOF_SELECT_VENDOR_ID --policy replace --when features.gpu_spoof.enabled
+env_bind env.GPUSPOOF_SELECT_DEVICE_ID GPUSPOOF_SELECT_DEVICE_ID --policy replace --when features.gpu_spoof.enabled
 env_bind env.GPUSPOOF_DRIVER_NAME GPUSPOOF_DRIVER_NAME --policy replace --when features.gpu_spoof.enabled
 env_bind env.GPUSPOOF_DRIVER_ID GPUSPOOF_DRIVER_ID --policy replace --when features.gpu_spoof.enabled
 env_bind env.GPUSPOOF_DRIVER_VERSION GPUSPOOF_DRIVER_VERSION --policy replace --when features.gpu_spoof.enabled
@@ -59,6 +65,15 @@ feat_gpu_spoof_validate_enabled() {
     config_is_explicit features.gpu_spoof.device_id && has_device=true
     if [[ "$has_vendor" != "$has_device" ]]; then
         log_error gpu-spoof "vendor_id 和 device_id 必须成对设置"
+        return 1
+    fi
+
+    has_vendor=false
+    has_device=false
+    config_is_explicit features.gpu_spoof.select_vendor_id && has_vendor=true
+    config_is_explicit features.gpu_spoof.select_device_id && has_device=true
+    if [[ "$has_vendor" != "$has_device" ]]; then
+        log_error gpu-spoof "select_vendor_id 和 select_device_id 必须成对设置"
         return 1
     fi
 
@@ -132,8 +147,24 @@ feat_gpu_spoof_configure_dxvk() {
         }
         END { emit() }
     ' <<< "$summary")
+
+    # 配置了选择器时只在匹配的 GPU 中判断唯一性
+    if config_is_explicit features.gpu_spoof.select_vendor_id; then
+        local select_vendor_id select_device_id
+        config_read features.gpu_spoof.select_vendor_id select_vendor_id
+        config_read features.gpu_spoof.select_device_id select_device_id
+        local -a matched=()
+        local entry vendor_id device_id name
+        for entry in "${gpus[@]}"; do
+            IFS=$'\t' read -r vendor_id device_id name <<< "$entry"
+            if [[ "${vendor_id,,}" == "${select_vendor_id,,}" && "${device_id,,}" == "${select_device_id,,}" ]]; then
+                matched+=("$entry")
+            fi
+        done
+        gpus=("${matched[@]}")
+    fi
     if (( ${#gpus[@]} != 1 )); then
-        log_warn gpu-spoof "宿主 Vulkan 可见 ${#gpus[@]} 张 GPU，无法唯一确定 DXVK 显卡身份，请用 dxvk.config.* 显式设置"
+        log_warn gpu-spoof "宿主 Vulkan 中符合条件的 GPU 有 ${#gpus[@]} 张，无法唯一确定 DXVK 显卡身份，请用 dxvk.config.* 显式设置"
         return 0
     fi
 
@@ -174,7 +205,7 @@ feat_gpu_spoof_configure_dxvk() {
 feat_gpu_spoof_load_config() {
     config_is_true features.gpu_spoof.enabled || return 0
 
-    local preset name="" vendor_id="" device_id="" driver_name driver_id driver_version process_list log_target identity
+    local preset name="" vendor_id="" device_id="" select_vendor_id="" select_device_id="" driver_name driver_id driver_version process_list log_target identity target_text=""
     local -a processes=()
     local -A preset_identity=()
     config_read features.gpu_spoof.preset preset
@@ -193,6 +224,13 @@ feat_gpu_spoof_load_config() {
         printf -v vendor_id '0x%04x' "$((16#${vendor_id:2}))"
         printf -v device_id '0x%04x' "$((16#${device_id:2}))"
     fi
+    if config_is_explicit features.gpu_spoof.select_vendor_id; then
+        config_read features.gpu_spoof.select_vendor_id select_vendor_id
+        config_read features.gpu_spoof.select_device_id select_device_id
+        printf -v select_vendor_id '0x%04x' "$((16#${select_vendor_id:2}))"
+        printf -v select_device_id '0x%04x' "$((16#${select_device_id:2}))"
+        target_text="，仅伪装 PCI ID $select_vendor_id:$select_device_id"
+    fi
     config_read_array features.gpu_spoof.proc processes
     printf -v process_list '%s\n' "${processes[@]}"
     config_read features.gpu_spoof.driver_name driver_name
@@ -210,6 +248,8 @@ feat_gpu_spoof_load_config() {
     config_override env.GPUSPOOF_NAME "$name"
     config_override env.GPUSPOOF_VENDOR_ID "$vendor_id"
     config_override env.GPUSPOOF_DEVICE_ID "$device_id"
+    config_override env.GPUSPOOF_SELECT_VENDOR_ID "$select_vendor_id"
+    config_override env.GPUSPOOF_SELECT_DEVICE_ID "$select_device_id"
     config_override env.GPUSPOOF_DRIVER_NAME "$driver_name"
     config_override env.GPUSPOOF_DRIVER_ID "$driver_id"
     config_override env.GPUSPOOF_DRIVER_VERSION "$driver_version"
@@ -230,7 +270,7 @@ feat_gpu_spoof_load_config() {
     if [[ -z "$identity" && -n "$vendor_id" ]]; then
         identity="$vendor_id:$device_id"
     fi
-    log_info gpu-spoof "伪装显卡: ${identity:-驱动信息}（层 $GPU_SPOOF_LAYER_NAME）"
+    log_info gpu-spoof "伪装显卡: ${identity:-驱动信息}$target_text（层 $GPU_SPOOF_LAYER_NAME）"
 }
 
 register_hook load_config feat_gpu_spoof_load_config

@@ -7,6 +7,8 @@
  *   GPUSPOOF_NAME       设备名，空值保留原值
  *   GPUSPOOF_VENDOR_ID  四位十六进制 PCI 厂商 ID，带 0x 前缀
  *   GPUSPOOF_DEVICE_ID  四位十六进制 PCI 设备 ID，带 0x 前缀
+ *   GPUSPOOF_SELECT_VENDOR_ID / GPUSPOOF_SELECT_DEVICE_ID
+ *                       只伪装真实 PCI ID 与之匹配的设备，成对设置，空值伪装全部设备
  *   GPUSPOOF_DRIVER_NAME     驱动名
  *   GPUSPOOF_DRIVER_ID       十进制 VkDriverId 数值
  *   GPUSPOOF_DRIVER_VERSION  十进制 Vulkan 驱动版本原始数值
@@ -48,8 +50,10 @@ static pthread_mutex_t g_instances_lock = PTHREAD_MUTEX_INITIALIZER;
 typedef struct {
     bool enabled;
     bool has_pci_ids;
+    bool has_select;
     bool has_driver_version;
     uint32_t vendor_id, device_id;
+    uint32_t select_vendor_id, select_device_id;
     uint32_t driver_version;
     VkDriverId driver_id;
     char name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
@@ -149,8 +153,12 @@ static void load_config()
     const char *driver_name = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_NAME");
     const char *driver_id = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_ID");
     const char *driver_version = getenv(GPUSPOOF_ENV_PREFIX "DRIVER_VERSION");
+    const char *select_vendor = getenv(GPUSPOOF_ENV_PREFIX "SELECT_VENDOR_ID");
+    const char *select_device = getenv(GPUSPOOF_ENV_PREFIX "SELECT_DEVICE_ID");
     bool has_vendor = vendor && *vendor;
     bool has_device = device && *device;
+    bool has_select_vendor = select_vendor && *select_vendor;
+    bool has_select_device = select_device && *select_device;
 
     if (!proc_matches(getenv(GPUSPOOF_ENV_PREFIX "PROC")))
         return;
@@ -159,6 +167,12 @@ static void load_config()
     if (has_vendor && (!parse_pci_id(vendor, &g_cfg.vendor_id) ||
                        !parse_pci_id(device, &g_cfg.device_id)))
         return;
+    if (has_select_vendor != has_select_device)
+        return;
+    if (has_select_vendor && (!parse_pci_id(select_vendor, &g_cfg.select_vendor_id) ||
+                              !parse_pci_id(select_device, &g_cfg.select_device_id)))
+        return;
+    g_cfg.has_select = has_select_vendor;
     if (name && strlen(name) >= sizeof(g_cfg.name))
         return;
     if (driver_name && strlen(driver_name) >= sizeof(g_cfg.driver_name))
@@ -258,13 +272,19 @@ unlock:
     pthread_mutex_unlock(&lock);
 }
 
+/* 必须在改写前调用：选择条件比对的是驱动报出的真实 PCI ID */
+static bool is_target_device(const VkPhysicalDeviceProperties *props)
+{
+    pthread_once(&g_cfg_once, load_config);
+    return g_cfg.enabled && (!g_cfg.has_select ||
+                             (props->vendorID == g_cfg.select_vendor_id &&
+                              props->deviceID == g_cfg.select_device_id));
+}
+
 static void patch_properties(VkPhysicalDeviceProperties *props)
 {
     VkPhysicalDeviceProperties before = *props;
 
-    pthread_once(&g_cfg_once, load_config);
-    if (!g_cfg.enabled)
-        return;
     if (g_cfg.name[0])
         str_copy(props->deviceName, sizeof(props->deviceName), g_cfg.name);
     if (g_cfg.has_pci_ids) {
@@ -378,7 +398,8 @@ static VKAPI_ATTR void VKAPI_CALL spoof_GetPhysicalDeviceProperties(VkPhysicalDe
     if (!next)
         return;
     next(pd, props);
-    patch_properties(props);
+    if (is_target_device(props))
+        patch_properties(props);
 }
 
 static void get_properties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *props, const char *name)
@@ -397,6 +418,8 @@ static void get_properties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *pr
             return;
         next1(pd, &props->properties);
     }
+    if (!is_target_device(&props->properties))
+        return;
     patch_properties(&props->properties);
     patch_driver_properties(props->pNext);
 }

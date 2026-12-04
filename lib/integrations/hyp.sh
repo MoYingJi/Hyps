@@ -161,6 +161,7 @@ _integration_hyp_game_biz() {
         "starrail") _game_biz="hkrpg" ;;
         "zenless")  _game_biz="nap" ;;
         "honkai3")  _game_biz="bh3" ;;
+        "planet")   _game_biz="hyg" ;;
         *) return 1 ;;
     esac
 

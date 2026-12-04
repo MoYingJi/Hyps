@@ -11,7 +11,7 @@ source "$SCRIPT_DIR/integrations/hyp.sh"
 
 GAME_DISPLAY_NAME="星布谷地"
 GAME_PATH_NAME="PetitPlanet"
-GAME_DAILY_RESET="04:00 Asia/Shanghai"
+GAME_DAILY_RESET="06:00 Asia/Shanghai"
 
 # 游戏安装根与可执行文件
 

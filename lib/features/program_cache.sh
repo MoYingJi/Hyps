@@ -19,12 +19,14 @@ config_declare cache.shader.mesa_max_size size --default 10G --when cache.shader
 env_encode_shader_nvidia() { env_encode_string "$1/nvidia" "$2"; }
 env_encode_shader_mesa() { env_encode_string "$1/mesa" "$2"; }
 env_encode_shader_dxvk() { env_encode_string "$1/dxvk" "$2"; }
+env_encode_shader_dxvk_wine() { env_encode_wine_unix_path "$1/dxvk" "$2"; }
 env_encode_shader_vkd3d() { env_encode_string "$1/vkd3d" "$2"; }
 
 # 缓存重定向开启时由功能接管路径，保持与目录准备和清理一致
 env_bind cache.shader.path __GL_SHADER_DISK_CACHE_PATH --encode shader_nvidia --policy replace
 env_bind cache.shader.path MESA_SHADER_CACHE_DIR --encode shader_mesa --policy replace
 env_bind cache.shader.path DXVK_STATE_CACHE_PATH --encode shader_dxvk --policy replace
+env_bind cache.shader.path DXVK_SHADER_CACHE_PATH --encode shader_dxvk_wine --policy replace
 env_bind cache.shader.path VKD3D_SHADER_CACHE_PATH --encode shader_vkd3d --policy replace
 env_bind cache.shader.nv_enabled __GL_SHADER_DISK_CACHE --encode bool01
 env_bind cache.shader.nv_skip_cleanup __GL_SHADER_DISK_CACHE_SKIP_CLEANUP --encode bool01

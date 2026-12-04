@@ -84,6 +84,16 @@ env_declare PROTONPATH string --encode protonpath
 env_bind game.umu_id GAMEID
 env_bind game.umu_id UMU_ID
 
+# 将宿主路径经 Z: 盘映射传入 Wine，保留空值
+env_encode_wine_unix_path() {
+    local -n _env_wine_out="$2"
+    if [[ -z "$1" ]]; then
+        _env_wine_out=""
+        return 0
+    fi
+    _env_wine_out="$(wine_unix_path_to_windows "$1")"
+}
+
 env_encode_protonpath() {
     local -n _env_proton_out="$2"
     [[ -n "$1" ]] || die 1 environment "配置项 '$3' 不能为空"

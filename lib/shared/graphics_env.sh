@@ -7,8 +7,6 @@ __SHARED_GRAPHICS_ENV_SH_LOADED=1
 source "$SCRIPT_DIR/config/environment.sh"
 #shellcheck source=../core/lifecycle.sh
 source "$SCRIPT_DIR/core/lifecycle.sh"
-#shellcheck source=../utils/wine.sh
-source "$SCRIPT_DIR/utils/wine.sh"
 
 declare -ga _GPU_PRESET_KEYS=()
 declare -gA _GPU_PRESETS=()
@@ -78,16 +76,6 @@ env_encode_nvapi_drs() {
     local IFS=,
     #shellcheck disable=SC2034 # 通过 nameref 写回调用方
     result="${drs_settings[*]}"
-}
-
-# DXVK_CONFIG_FILE 需要 Windows 路径，宿主路径经 Z: 盘映射传入
-env_encode_wine_unix_path() {
-    local -n _env_wine_out="$2"
-    if [[ -z "$1" ]]; then
-        _env_wine_out=""
-        return 0
-    fi
-    _env_wine_out="$(wine_unix_path_to_windows "$1")"
 }
 
 # 把单个 dxvk.config 成员格式化成 dxvk.conf 的一行

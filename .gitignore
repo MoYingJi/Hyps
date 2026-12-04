@@ -25,6 +25,7 @@ compile_commands.json
 !/scripts/Arknights.sh
 !/scripts/Endfield.sh
 !/scripts/Honkai3.sh
+!/scripts/PetitPlanet.sh
 !/scripts/StarRail.sh
 !/scripts/WutheringWaves.sh
 !/scripts/YuanShen.sh

@@ -51,7 +51,7 @@ features.gpu_spoof.select_device_id = "0x2860"
 ## 实现说明
 
 - 层源码在 `tools/gpu-spoof/`，首次启用时由 toolspec 编到 `$CACHE_DIR/bin`，源码不变就不重编。
-- 清单写入 `${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d`。共享模块把层名合入 `VK_INSTANCE_LAYERS`。
+- 清单写入 `${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d`，关闭功能后仍可被 `vulkaninfo` 的可用层列表枚举。Hyps 在功能启用时才为本次启动把层名加入 `VK_INSTANCE_LAYERS`。
 - Hyps 在每次启用时把解析好的身份、选择器、进程列表和日志目标作为内部环境变量传给层。`GPUSPOOF_PROC` 用换行分隔，两个 PCI ID 统一成带 `0x` 前缀的四位十六进制，驱动 ID 和版本使用十进制。身份字段为空时保留驱动原值，进程列表为空时保持透传。选择器为空时伪装全部设备。
 - `GPUSPOOF_LOG` 接受 `stdout`、`stderr` 或绝对文件路径，空值关闭日志。
 - 开启 `dxvk_report_real` 时，宿主 `vulkaninfo` 必须只看到一张带有效 PCI ID 的 GPU（配置了选择器则只看匹配的那张），软件 CPU 渲染器从候选中排除。缺少探测工具、探测失败或结果有歧义时保留用户的 DXVK 设置。显式 DXVK 选项和 [DXVK 身份预设](CONFIGURATION.md#显卡身份) 优先于自动补偿。
@@ -78,12 +78,16 @@ VK_INSTANCE_LAYERS=VkLayer_gpuspoof GPUSPOOF_PROC=vulkaninfo \
 ## 限制
 
 - 只影响 Vulkan 属性查询。游戏若另外校验 PCI ID、注册表或 WMI，那部分不会跟着变。
-- 伪装成 NVIDIA 会激活游戏里的 Streamline/NGX 路径。本机（Intel Arc A770 + Mesa）实测，终末地在
-  logo 过后进不去登录界面，`Player.log` 里是 `Failed to initialize streamline (Result::eErrorNoPlugins)`。
-  只改设备名时，填写 `name` 即可。
-- 改身份后 `vulkan_pso_cache.bin` 头部对不上，游戏会报 `Vulkan PSO: Incompatible header found` 并重编，属正常。
-- 层会出现在 `vulkaninfo` 的层列表里，介意就把开关关掉。
-- 本机实测：挂上本层且**不开 gamescope** 时，游戏会卡在 `GfxDevice: creating device client`（`Player.log` 只有几行，
-  永远不出窗口）。空转层、透传层、只导出老接口的变体都一样卡，换合规层名也一样，所以不是属性改写或 PDPA 的问题；
-  不挂层时同一个游戏不开 gamescope 能正常起。换成 wine 原生 Wayland（`PROTON_ENABLE_WAYLAND=1`）能过图形设备初始化，
-  但 swapchain 只能建 1 张图，之后仍然崩。结论：目前这条路上要么留 gamescope，要么别开伪装。
+
+### 终末地兼容性记录
+
+- 原贡献者在 Intel Arc A770 + Mesa 上伪装 RTX 4090 时，曾遇到游戏过了启动 Logo 却进不去登录界面。
+  当时的 `Player.log` 记录了 `Failed to initialize streamline (Result::eErrorNoPlugins)`。
+- 原贡献者在这套配置下启用 Vulkan 层、关闭 gamescope 并使用 X11/XWayland 路径时，游戏卡在 `GfxDevice: creating device client`，窗口未出现。
+  空转层、透传层、只导出旧接口或换用合规层名也复现了卡住。
+  停用本层后，同一套配置可以在关闭 gamescope 时启动。
+  改用 Wine 原生 Wayland (`PROTON_ENABLE_WAYLAND=1`) 后，游戏通过了图形设备初始化，随后只创建了一张交换链图像便崩溃。
+  另一台配备 NVIDIA 显卡的机器启用伪装、关闭 gamescope 时正常启动。根因尚未确定。
+  如果遇到相同的卡住现象，可以分别试用 gamescope 和停用本层做对照。
+- 终末地校验 Vulkan 管线缓存头部的 PCI ID 和 `pipelineCacheUUID`。启动时出现 `Vulkan PSO: Incompatible header found` 表示旧缓存头部不兼容。旧缓存不兼容或文件缺失都可能触发重新预编译。
+  出现 `Invalid vulkan pipeline cache header, skipping save to disk` 表示本次缓存未能写盘。若日志显示驱动写出的真实 PCI ID 与游戏看到的伪装 ID 不一致，可以关闭 Vulkan 显卡伪装或只伪装设备名。

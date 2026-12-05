@@ -172,3 +172,6 @@ _Hyps game outdated [GAME_ID] # 详细检查指定游戏的版本、安装路径
     - Wine Prefix / Proton Compat Data
     - 游玩时间记录
  - `$XDG_STATE_HOME/hypsc` (`~/.local/state/hypsc` `path.state`)
+ - 其它残留文件
+    - `$XDG_DATA_HOME/applications/hyps-xwin-watch.desktop`
+    - `$XDG_DATA_HOME/vulkan/explicit_layer.d/VkLayer_gpuspoof.json`

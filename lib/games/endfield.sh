@@ -38,6 +38,9 @@ game_paths() {
             path_plan_declare shader-cache userprofile "AppData/LocalLow/$dir/Endfield/$file"
         done
     done
+    path_plan_note shader-cache "登录预编译还会检查游戏的注册表状态，清除 PSO 文件后可能仍跳过"
+    path_plan_note shader-cache "国服如需重试，请完全退出游戏。若对应 Wine 前缀的 HKCU\\Software\\Hypergryph\\Endfield 中存在 hg_warm_up_once_h4266117278 和 hg_warmup_unfinished_count_h434629107，可移除这两个值后重启游戏"
+    path_plan_note shader-cache "如果 Player.log 中 Invalid vulkan pipeline cache header 的 deviceID 不一致，请关闭 Vulkan 显卡伪装或只伪装设备名，再正常启动和退出一次"
 }
 
 # 游戏版本

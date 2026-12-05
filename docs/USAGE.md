@@ -158,6 +158,15 @@ _Hyps game outdated [GAME_ID] # 详细检查指定游戏的版本、安装路径
 
 ## 删除
 
+删除项目目录前，可以先清理 Hyps 写入用户 XDG 数据目录的 Vulkan 层清单和 KWin 桌面条目。
+
+```bash
+./scripts/_Hyps cleanup host-integrations --dry-run
+./scripts/_Hyps cleanup host-integrations
+```
+
+第二条命令会在删除文件前要求确认。游戏、配置、缓存、Wine 前缀和游玩记录会保留。
+
  - 删掉本项目的文件夹
  - 如果还设置了单独的配置文件夹，也别忘了
     - 项目根目录的 `config.conf` 设置了 `path.config = "./config"`。配置文件夹可以被设置到别的地方，或者删掉使用默认值 `$XDG_CONFIG_HOME/hypsc` (`~/.config/hypsc`)
@@ -172,6 +181,6 @@ _Hyps game outdated [GAME_ID] # 详细检查指定游戏的版本、安装路径
     - Wine Prefix / Proton Compat Data
     - 游玩时间记录
  - `$XDG_STATE_HOME/hypsc` (`~/.local/state/hypsc` `path.state`)
- - 其它残留文件
-    - `$XDG_DATA_HOME/applications/hyps-xwin-watch.desktop`
-    - `$XDG_DATA_HOME/vulkan/explicit_layer.d/VkLayer_gpuspoof.json`
+ - 手动清理宿主集成时，在 `$XDG_DATA_HOME`（默认 `~/.local/share`）内检查以下文件
+    - `applications/hyps-xwin-watch.desktop`
+    - `vulkan/explicit_layer.d/VkLayer_gpuspoof.json`

@@ -9,6 +9,8 @@ source "$SCRIPT_DIR/environment.sh"
 source "$SCRIPT_DIR/shared/graphics_env.sh"
 #shellcheck source=../utils/cache.sh
 source "$SCRIPT_DIR/utils/cache.sh"
+#shellcheck source=../utils/host_integrations.sh
+source "$SCRIPT_DIR/utils/host_integrations.sh"
 #shellcheck source=../utils/toolspec_build.sh
 source "$SCRIPT_DIR/utils/toolspec_build.sh"
 
@@ -293,15 +295,18 @@ gpu_spoof_compile() {
     toolspec_runtime_build "$GPU_SPOOF_TOOL" "$1"
 }
 
-# 清单只能落在 loader 默认扫描的目录：pressure-vessel 会改写 VK_LAYER_PATH、丢掉 VK_ADD_LAYER_PATH
-gpu_spoof_write_manifest() {
-    local dir="$1" name="$2" library="$3" manifest
-    manifest="$dir/$name.json"
-    cat > "$manifest" <<EOF
+# 清单只能落在 loader 默认扫描的目录，pressure-vessel 会改写 VK_LAYER_PATH、丢掉 VK_ADD_LAYER_PATH
+gpu_spoof_manifest_path() {
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d/$GPU_SPOOF_LAYER_NAME.json"
+}
+
+gpu_spoof_manifest_content() {
+    local library="$1"
+    cat <<EOF
 {
     "file_format_version": "1.1.2",
     "layer": {
-        "name": "$name",
+        "name": "$GPU_SPOOF_LAYER_NAME",
         "type": "GLOBAL",
         "library_path": "$library",
         "api_version": "1.4.0",
@@ -313,17 +318,45 @@ gpu_spoof_write_manifest() {
     }
 }
 EOF
-    log_debug gpu-spoof "写入层清单：$manifest"
 }
 
+gpu_spoof_manifest_is_owned() {
+    local path="$1"
+    if ! command_exists jq; then
+        log_error gpu-spoof "校验 Vulkan 层清单需要 jq"
+        return 2
+    fi
+
+    jq -es --arg name "$GPU_SPOOF_LAYER_NAME" --arg suffix "/bin/$GPU_SPOOF_LIBRARY" '
+        length == 1 and (
+            .[0] | type == "object" and (
+                .layer | type == "object" and .name == $name and (
+                    .library_path | type == "string" and startswith("/") and
+                    endswith($suffix) and length > ($suffix | length) and
+                    (test("[\u0000-\u001f]") | not)
+                )
+            )
+        )
+    ' -- "$path" >/dev/null
+    case "$?" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+host_integration_declare gpu_spoof_manifest_path gpu_spoof_manifest_is_owned
+
 feat_gpu_spoof_prepare() {
-    local layer_dir="${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d" library log_target
+    local library manifest log_target
     library="$(cache_bin_path "$GPU_SPOOF_LIBRARY")"
     check_cache_and_compile "gpu-spoof" "$library" \
         gpu_spoof_all_source gpu_spoof_verify_output gpu_spoof_compile
 
-    mkdir -p "$layer_dir" || die 1 gpu-spoof "无法创建层目录：$layer_dir"
-    gpu_spoof_write_manifest "$layer_dir" "$GPU_SPOOF_LAYER_NAME" "$library"
+    manifest="$(gpu_spoof_manifest_path)"
+    host_integration_write "$manifest" gpu_spoof_manifest_content "$library" ||
+        die 1 gpu-spoof "无法写入层清单：$manifest"
+    log_debug gpu-spoof "写入层清单：$manifest"
 
     if environment_read GPUSPOOF_LOG log_target && [[ "$log_target" == /* ]]; then
         mkdir -p "$(dirname -- "$log_target")" || die 1 gpu-spoof "无法创建日志目录：$log_target"

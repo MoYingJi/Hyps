@@ -17,6 +17,8 @@ source "$SCRIPT_DIR/utils/command.sh"
 source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=../utils/toolspec_build.sh
 source "$SCRIPT_DIR/utils/toolspec_build.sh"
+#shellcheck source=../utils/host_integrations.sh
+source "$SCRIPT_DIR/utils/host_integrations.sh"
 
 XWIN_WATCH_TOOL="$PROJECT_ROOT/tools/xwin-watch"
 XWIN_WATCH_CMD=()
@@ -60,6 +62,52 @@ feat_xwin_watch_kwin_permission_desktop() {
     echo "NoDisplay=true"
     echo "Terminal=false"
 }
+
+xwin_watch_kwin_desktop_path() {
+    printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/hyps-xwin-watch.desktop"
+}
+
+xwin_watch_kwin_desktop_is_owned() {
+    local path="$1"
+    awk '
+        { sub(/\r$/, "") }
+        /^[[:blank:]]*\[/ {
+            in_entry = /^[[:blank:]]*\[Desktop Entry\][[:blank:]]*$/
+            if (in_entry) entry_count++
+            next
+        }
+        !in_entry || /^[[:blank:]]*[#;]/ { next }
+        {
+            eq = index($0, "=")
+            if (!eq) next
+            key = substr($0, 1, eq - 1)
+            gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", key)
+            if (key !~ /^(Name|Exec|X-KDE-Wayland-Interfaces)$/) next
+
+            value = substr($0, eq + 1)
+            gsub(/^[[:blank:]]+|[[:blank:]]+$/, "", value)
+            if (key in fields) duplicate = 1
+            fields[key] = value
+        }
+        END {
+            exit !(entry_count == 1 && !duplicate &&
+                index(fields["Name"], "Hyps") &&
+                fields["Exec"] ~ /^\/.*\/bin\/xwin-watch$/ &&
+                ("X-KDE-Wayland-Interfaces" in fields))
+        }
+    ' "$path"
+    case "$?" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+xwin_watch_refresh_desktop_cache() {
+    command_exists kbuildsycoca6 && kbuildsycoca6 >/dev/null 2>&1 || true
+}
+
+host_integration_declare xwin_watch_kwin_desktop_path xwin_watch_kwin_desktop_is_owned xwin_watch_refresh_desktop_cache
 
 # 后端开关解析: 输出 x11/wayland 是否启用 (true/false)
 feat_xwin_watch_backend_enabled() {
@@ -120,17 +168,16 @@ feat_xwin_watch_all_source() {
 }
 
 feat_xwin_watch_verify_output() {
-    local output="$1"
+    local output="$1" desktop_file
     [ -f "$output" ] || return 1
     [ -x "$output" ] || return 1
-    local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-    local desktop_file="$desktop_dir/hyps-xwin-watch.desktop"
     if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
+        desktop_file="$(xwin_watch_kwin_desktop_path)"
         diff <(feat_xwin_watch_kwin_permission_desktop "$output") "$desktop_file" >/dev/null 2>&1 || return 1
     fi
 }
 feat_xwin_watch_compile() {
-    local output="$1"
+    local output="$1" desktop_file
 
     feat_xwin_watch_require_backend
     local -a backends=()
@@ -138,11 +185,9 @@ feat_xwin_watch_compile() {
     log_debug xwin-watch "启用后端: ${backends[*]}"
 
     if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
-        local desktop_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-        local desktop_file="$desktop_dir/hyps-xwin-watch.desktop"
-        mkdir -p "$desktop_dir"
-        feat_xwin_watch_kwin_permission_desktop "$output" > "$desktop_file"
-        command_exists kbuildsycoca6 && kbuildsycoca6 >/dev/null 2>&1 || true
+        desktop_file="$(xwin_watch_kwin_desktop_path)"
+        host_integration_write "$desktop_file" feat_xwin_watch_kwin_permission_desktop "$output" || return 1
+        xwin_watch_refresh_desktop_cache
     fi
 
     toolspec_runtime_build "$XWIN_WATCH_TOOL" "$output" "${backends[@]}" || return 1

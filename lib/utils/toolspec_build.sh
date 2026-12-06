@@ -32,15 +32,36 @@ toolspec_runtime_fingerprint() {
     toolspec_runtime_resolve "$@" && toolspec_fingerprint
 }
 
+# toolspec_probe_c <编译器数组名> <C 源码> [编译参数...]
+# 源码为空时使用最小声明，用于检测编译选项是否可用
+toolspec_probe_c() {
+    local -n _probe_cc="$1"
+    local code="$2"
+    shift 2
+
+    "${_probe_cc[@]}" "$@" -x c -fsyntax-only - <<< "${code:-int hyps_probe(void);}"
+}
+
 # toolspec_runtime_build <工具目录> <输出文件> [backend...]
 toolspec_runtime_build() {
     local dir="$1" output="$2"
     shift 2
     toolspec_runtime_resolve "$dir" "$@" || return 1
 
-    if [[ -z "${TOOLSPEC_RESULT_CC[0]:-}" ]] || ! command_exists "${TOOLSPEC_RESULT_CC[0]}"; then
-        log_error "$TOOLSPEC_NAME" "未找到编译器 '${TOOLSPEC_RESULT_CC[0]:-}'，请检查 compile 相关配置或安装对应工具链"
+    local compiler="${TOOLSPEC_RESULT_CC[0]:-}" standard_flag="-std=$TOOLSPEC_C_STANDARD"
+    require_commands "$TOOLSPEC_NAME" "未找到编译器 '$compiler'，请检查 compile 相关配置或安装对应工具链" \
+        "$compiler" || return 1
+    if ! toolspec_probe_c TOOLSPEC_RESULT_CC '' "$standard_flag"; then
+        log_error "$TOOLSPEC_NAME" "C 编译器无法使用 $standard_flag 编译，请检查 compile 相关配置和工具链"
         return 1
+    fi
+    if (( ${#TOOLSPEC_REQUIRED_HEADERS[@]} > 0 )); then
+        local includes
+        printf -v includes '#include <%s>\n' "${TOOLSPEC_REQUIRED_HEADERS[@]}"
+        if ! toolspec_probe_c TOOLSPEC_RESULT_CC "$includes" "${TOOLSPEC_RESULT_CFLAGS[@]}"; then
+            log_error "$TOOLSPEC_NAME" "无法读取开发头文件（${TOOLSPEC_REQUIRED_HEADERS[*]}），请安装相应开发包或检查头文件搜索路径"
+            return 1
+        fi
     fi
 
     mkdir -p "$(dirname "$output")" || return 1

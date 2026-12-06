@@ -49,14 +49,6 @@ _init_run_check() {
     init_check_ok
 }
 
-_init_table() {
-    if command_exists column; then
-        column -t -s $'\t'
-    else
-        cat
-    fi
-}
-
 _init_print_manual_hint() {
     printf '\n  下一步:\n'
     printf '    1. ./init.sh <游戏名>                     # 复制示例配置\n'
@@ -166,7 +158,7 @@ command_init_list() {
             fi
             printf '%s\t%s\t%s\t%s\n' "$slug" "$state" "$launcher" "$(init_game_label "$slug")"
         done
-    } | _init_table
+    } | print_table
 }
 
 command_init_config() {

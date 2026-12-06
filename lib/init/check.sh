@@ -7,6 +7,10 @@ __INIT_CHECK_SH_LOADED=1
 source "$SCRIPT_DIR/libs.sh"
 #shellcheck source=../config.sh
 source "$SCRIPT_DIR/config.sh"
+#shellcheck source=../utils/toolspec.sh
+source "$SCRIPT_DIR/utils/toolspec.sh"
+#shellcheck source=../utils/toolspec_build.sh
+source "$SCRIPT_DIR/utils/toolspec_build.sh"
 
 # 初始化：基础环境检测
 # 检查结果逐条记录，最后按分组输出报表
@@ -154,11 +158,7 @@ init_check_system() {
     fi
 
     local bash_version="${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}.${BASH_VERSINFO[2]}"
-    if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )); then
-        init_check_add system ok "Bash" "$bash_version (>= 4.3)" 1
-    else
-        init_check_add system fail "Bash" "$bash_version 过低，脚本需要 >= 4.3" 1
-    fi
+    init_check_add system ok "Bash" "$bash_version (>= $HYPS_MIN_BASH_VERSION)" 1
 
     if [[ -r /etc/os-release ]]; then
         init_check_add system info "发行版" "$( . /etc/os-release; printf '%s' "${PRETTY_NAME:-${NAME:-unknown}}" )"
@@ -173,27 +173,59 @@ init_check_system() {
     fi
 }
 
+_init_check_compiler() {
+    local name="$1" key="$2" purpose="$3" detail executable path
+    local standard_flag="-std=$HYPS_DEFAULT_C_STANDARD"
+    local -a compiler=()
+    shift 3
+
+    if detail="$(
+        build_read_args "$key" compiler "$@" || exit 1
+        executable="${compiler[0]:-}"
+        if ! path="$(type -P -- "$executable" 2>/dev/null)"; then
+            printf '编译 %s 需要 %s\n' "$purpose" "${executable:-可执行的编译器}"
+            exit 1
+        fi
+        if ! toolspec_probe_c compiler '' "$standard_flag" >/dev/null 2>&1; then
+            printf '%s 无法使用 %s 编译（%s）\n' "$path" "$standard_flag" "$key"
+            exit 1
+        fi
+        printf '%s（支持 %s）\n' "$path" "$standard_flag"
+    )"; then
+        init_check_add commands ok "$name" "$detail"
+    else
+        init_check_add commands warn "$name" "${detail:-无法解析 $key}"
+    fi
+}
+
 init_check_commands() {
     init_check_cmd_group commands fail "coreutils" "缺少命令" 1 \
-        realpath readlink stat mktemp date cmp sort head tail tr cut find xargs
-    init_check_cmd_group commands fail "文本工具" "缺少命令" 1 grep sed awk
+        basename cat chmod chown cp cut date dirname du env head ln ls mkdir mkfifo mktemp mv \
+        readlink realpath rm rmdir sleep sort stat sync tail tr uname wc
+    init_check_command commands fail "find" find "未安装（清除缓存需要）" 1
+    init_check_cmd_group commands fail "文本与比较工具" "缺少命令" 1 grep sed awk cmp
     init_check_cmd_group commands fail "进程工具" "缺少命令" 1 pkill pgrep
     init_check_cmd_group commands fail "校验工具" "缺少命令" 1 sha256sum md5sum
-    init_check_cmd_group commands warn "column" "未安装（util-linux）：_Hyps 的表格类命令需要" 0 column
+    init_check_command commands info "column" column "未安装（表格将按原始制表符分隔输出）"
+    init_check_command commands warn "flock" flock "未安装（util-linux，写入和清理宿主集成文件需要）"
+    init_check_command commands fail "jq" jq "未安装（游戏版本、文件校验和 Vulkan 层清单清理需要）" 1
+    init_check_command commands warn "curl" curl "未安装（查询远程游戏版本需要）"
+    init_check_command commands warn "openssl" openssl "未安装（读取鹰角游戏本地版本需要）"
 
     if command_exists sudo; then
         init_check_add commands ok "提权工具" "sudo ($(type -P sudo))"
     elif command_exists pkexec; then
-        init_check_add commands ok "提权工具" "pkexec（无终端时不可用）"
+        init_check_add commands ok "提权工具" "pkexec（需要图形会话）"
     else
         init_check_add commands warn "提权工具" "未安装 sudo / pkexec：帧率解锁、RAPL 等功能不可用"
     fi
 
-    init_check_command commands warn "gcc" gcc "未安装：fpsunlock / xwin-watch / 替身父进程无法编译"
-    init_check_cmd_group commands warn "setcap/getcap" "未安装：fpsunlock 需要 cap_sys_ptrace" 0 setcap getcap
-    init_check_command commands warn "mingw-w64" x86_64-w64-mingw32-gcc "未安装：终末地替身父进程模式不可用"
+    _init_check_compiler "宿主 C 编译器" compile.CC "fpsunlock、xwin-watch 和 Vulkan 伪装层" HYPS_CC CC
+    _init_check_compiler "MinGW C 编译器" compile.mingw.CC "终末地替身和 DLL 注入器" HYPS_MINGW_CC
+    init_check_cmd_group commands warn "getcap/setcap" "fpsunlock 需要 cap_sys_ptrace" 0 getcap setcap
+    init_check_command commands warn "pkg-config" pkg-config "未安装（xwin-watch 自动检测图形接口需要）"
     init_check_command commands warn "python3" python3 "未安装：星铁注册表解帧、原神 D3D12 补丁需要"
-    init_check_command commands info "uv" uv "未安装：原神 D3D12 unitypy 补丁将回退 bytes 实现"
+    init_check_command commands info "uv" uv "未安装（原神 D3D12 的 unitypy 实现需要系统 Python 预装 UnityPy）"
 }
 
 init_check_runner() {
@@ -304,21 +336,17 @@ init_check_runner_file() {
 }
 
 _init_nvidia_version() {
+    local version
     if [ -r /sys/module/nvidia/version ]; then
-        local version
-        IFS= read -r version < /sys/module/nvidia/version || [[ -n "$version" ]] || return 1
-        printf '%s\n' "$version"
-        return 0
+        read -r version < /sys/module/nvidia/version
+    else
+        command_exists nvidia-smi || return 1
+        version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null)" || return 1
+        read -r version <<< "$version"
     fi
 
-    if command -v nvidia-smi >/dev/null 2>&1; then
-        nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null \
-            | head -n1 | tr -d '[:space:]'
-        return 0
-    fi
-
-    echo "unknown"
-    return 1
+    [[ -n "$version" ]] || return 1
+    printf '%s\n' "$version"
 }
 
 init_check_graphics() {
@@ -374,7 +402,7 @@ init_check_graphics() {
         init_check_add graphics warn "Vulkan ICD" "未找到 /usr/share/vulkan/icd.d/*.json"
     fi
 
-    init_check_command graphics info "vulkaninfo" vulkaninfo "未安装（可选，用于排查 Vulkan 问题）"
+    init_check_command graphics info "vulkaninfo" vulkaninfo "未安装（用于排查 Vulkan 和探测真实显卡身份）"
 }
 
 init_check_features() {
@@ -386,14 +414,35 @@ init_check_features() {
         init_check_add features warn "overlay" "/dev/fuse 不可用（启用 overlay 时需要）"
     fi
 
-    init_check_command features info "fusermount3" fusermount3 "未安装（overlay 卸载用，可回退 mount）"
+    if command_exists mountpoint; then
+        init_check_add features ok "overlay 挂载检测" "mountpoint"
+    elif command_exists findmnt; then
+        init_check_add features ok "overlay 挂载检测" "findmnt"
+    else
+        init_check_add features warn "overlay 挂载检测" "需要 mountpoint 或 findmnt（util-linux）"
+    fi
+    init_check_cmd_group features warn "游戏文件系统检测" "缺少命令（util-linux）" 0 findmnt lsblk
+    if command_exists pkg-config && toolspec_load "$PROJECT_ROOT/tools/xwin-watch"; then
+        local backend pkg
+        for backend in "${TOOLSPEC_BACKENDS[@]}"; do
+            pkg="$(toolspec_backend_pkg "$backend")"
+            if toolspec_backend_available "$backend"; then
+                init_check_add features ok "xwin-watch / $backend" "$pkg"
+            else
+                init_check_add features info "xwin-watch / $backend" "缺少 pkg-config 模块 $pkg（自动检测需要对应开发包）"
+            fi
+        done
+    fi
+    init_check_command features info "fusermount3" fusermount3 "未安装（卸载 overlay 时可回退到 fusermount 或 umount）"
     init_check_command features info "MangoHud" mangohud "未安装（mangohud.enabled 需要）"
-    init_check_command features info "GameMode" gamemoderun "未安装（gamemode.*.enabled 需要）"
+    init_check_command features info "GameMode" gamemoderun "未安装（gamemode.wrapper.enabled 需要）"
     init_check_command features info "Gamescope" gamescope "未安装（gamescope.enabled 需要）"
     init_check_command features info "OBS 捕获" obs-gamecapture "未安装（obs_vkcapture.wrapper.enabled 需要）"
     init_check_command features info "taskset" taskset "未安装（taskset.enabled 需要）"
     init_check_command features info "systemd-inhibit" systemd-inhibit "未安装（inhibit.enabled 需要）"
-    init_check_command features info "xdg-user-dir" xdg-user-dir "未安装（截图目录链接需要）"
+    init_check_command features info "systemd-run" systemd-run "未安装（systemd_run.enabled 默认使用）"
+    init_check_command features info "systemd-escape" systemd-escape "未安装（生成默认 systemd_run.unit 需要）"
+    init_check_command features info "xdg-user-dir" xdg-user-dir "未安装（生成默认截图目录需要）"
 
     local rapl="/sys/class/powercap/intel-rapl:0/energy_uj"
     if [[ -e "$rapl" ]]; then
@@ -468,14 +517,15 @@ init_check_config() {
     fi
 
     local label dir
-    for label in 缓存目录 数据目录 临时目录; do
+    for label in 缓存目录 数据目录 状态目录 临时目录; do
         case "$label" in
             缓存目录) dir="$CACHE_DIR" ;;
             数据目录) dir="$DATA_DIR" ;;
+            状态目录) dir="$STATE_DIR" ;;
             临时目录) dir="$TEMP_DIR" ;;
         esac
         if [[ ! -d "$dir" ]]; then
-            init_check_add config info "$label" "$dir 不存在（首次启动自动创建）"
+            init_check_add config info "$label" "$dir 不存在（使用时创建）"
         elif [[ ! -w "$dir" ]]; then
             init_check_add config warn "$label" "$dir 不可写"
         else
@@ -561,11 +611,11 @@ init_check_report() {
     fi
 
     if [[ "$INIT_WARN_COUNT" -gt 0 ]]; then
-        printf '%s %s 项（见上行 [!] 标记，安装对应依赖后可用）\n' \
-            "$(style_quote bold "可选能力缺失:")" "$INIT_WARN_COUNT"
+        printf '%s %s 项（见上方 [!] 标记）\n' \
+            "$(style_quote bold "环境警告:")" "$INIT_WARN_COUNT"
     fi
     if [[ "$INIT_CONFIG_WARN_COUNT" -gt 0 ]]; then
-        printf '%s %s 项（运行 ./init.sh 初始化会补齐）\n' \
-            "$(style_quote bold "配置待创建:")" "$INIT_CONFIG_WARN_COUNT"
+        printf '%s %s 项（见配置分组的 [!] 标记）\n' \
+            "$(style_quote bold "配置警告:")" "$INIT_CONFIG_WARN_COUNT"
     fi
 }

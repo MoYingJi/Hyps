@@ -7,7 +7,12 @@ source "$SCRIPT_DIR/libs.sh"
 userdata_link_default_screenshots() {
     local -n _default_out="$1"
     local pictures
-    pictures="$(xdg-user-dir PICTURES)" || return 1
+    require_commands userdata-link "获取默认截图目录需要 xdg-user-dir，请安装该命令或显式设置 features.userdata_link.screenshots" \
+        xdg-user-dir || return 1
+    if ! pictures="$(xdg-user-dir PICTURES)" || [[ "$pictures" != /* ]]; then
+        log_error userdata-link "无法获取 XDG 图片目录，请显式设置 features.userdata_link.screenshots"
+        return 1
+    fi
     _default_out["value"]="$pictures/HypsScreenshots"
 }
 

@@ -144,13 +144,19 @@ feat_xwin_watch_require_backend() {
     [[ "${#backends[@]}" -gt 0 ]] && return 0
 
     toolspec_load "$XWIN_WATCH_TOOL"
-    local backend cfg hint="请把 features.xwin_watch.<后端> 设为 true 后重试"
+    local backend cfg pkg hint="请将需要的 features.xwin_watch.<后端> 设为 auto 或 true"
     local msg="xwin-watch 没有可用的后端:"
     for backend in "${TOOLSPEC_BACKENDS[@]}"; do
         config_read "features.xwin_watch.$backend" cfg
         if [[ "$cfg" == auto ]]; then
-            msg+=$'\n'"  $backend: 配置为 auto, 未找到依赖 $(toolspec_backend_pkg "$backend")"
-            hint="请安装上述依赖, 或把 features.xwin_watch.<后端> 设为 true 后重试"
+            pkg="$(toolspec_backend_pkg "$backend")"
+            if command_exists pkg-config; then
+                msg+=$'\n'"  $backend: 未找到 pkg-config 模块 $pkg"
+                hint="请安装至少一个 auto 后端所需的开发包"
+            else
+                msg+=$'\n'"  $backend: 自动检测模块 $pkg 需要 pkg-config"
+                hint="请安装 pkg-config；若已确认后端的开发头文件和库可用，可将该后端设为 true"
+            fi
         else
             msg+=$'\n'"  $backend: 已在配置中禁用 (features.xwin_watch.$backend=$cfg)"
         fi
@@ -173,7 +179,7 @@ feat_xwin_watch_verify_output() {
     [ -x "$output" ] || return 1
     if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
         desktop_file="$(xwin_watch_kwin_desktop_path)"
-        diff <(feat_xwin_watch_kwin_permission_desktop "$output") "$desktop_file" >/dev/null 2>&1 || return 1
+        cmp -s -- <(feat_xwin_watch_kwin_permission_desktop "$output") "$desktop_file" || return 1
     fi
 }
 feat_xwin_watch_compile() {
@@ -184,14 +190,17 @@ feat_xwin_watch_compile() {
     mapfile -t backends < <(feat_xwin_watch_enabled_backends)
     log_debug xwin-watch "启用后端: ${backends[*]}"
 
+    if ! toolspec_runtime_build "$XWIN_WATCH_TOOL" "$output" "${backends[@]}"; then
+        log_error xwin-watch "所选后端（${backends[*]}）需要对应的 X11 或 Wayland 客户端开发头文件和链接库"
+        return 1
+    fi
+    ensure_executable "$output" "xwin-watch"
+
     if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
         desktop_file="$(xwin_watch_kwin_desktop_path)"
         host_integration_write "$desktop_file" feat_xwin_watch_kwin_permission_desktop "$output" || return 1
         xwin_watch_refresh_desktop_cache
     fi
-
-    toolspec_runtime_build "$XWIN_WATCH_TOOL" "$output" "${backends[@]}" || return 1
-    ensure_executable "$output" "xwin-watch"
 }
 
 
@@ -228,13 +237,17 @@ feat_xwin_watch_post_start() {
         log_debug xwin-watch "未注册任何回调，跳过启动 xwin-watch"
         return 0
     fi
+    require_commands xwin-watch "创建窗口监控管道需要 mkfifo（coreutils）" mkfifo || return 1
 
     # 没有 closed 回调时无需常驻等待窗口关闭
     [ "${#XWIN_WATCH_CALLBACKS_CLOSED[@]}" -gt 0 ] && XWIN_WATCH_CMD+=("-c")
 
     log_info xwin-watch "启动 xwin-watch 监控窗口: $(quote_args "${XWIN_WATCH_CMD[@]}")"
-    XWIN_WATCH_FIFO="$(mktemp -u "$TEMP_DIR/xwin-watch-XXXXXX.fifo")"
-    mkfifo "$XWIN_WATCH_FIFO"
+    XWIN_WATCH_FIFO="$(mktemp -u "$TEMP_DIR/xwin-watch-XXXXXX.fifo")" || return 1
+    if ! mkfifo -- "$XWIN_WATCH_FIFO"; then
+        log_error xwin-watch "无法创建窗口监控管道：'$XWIN_WATCH_FIFO'"
+        return 1
+    fi
 
     "${XWIN_WATCH_CMD[@]}" > "$XWIN_WATCH_FIFO" &
     XWIN_WATCH_PID="$!"

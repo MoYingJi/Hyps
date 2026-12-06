@@ -426,9 +426,9 @@ game_fs_init() {
     game_fs_init_runtime_exe "$game_exe" "$game_cwd" || return 1
 
     # 记录外部挂载
-    if [ "$overlay_enabled" -eq 1 ] && game_fs_overlay_mounted; then
-        GAME_FS[overlay_mounted]=1
-    fi
+    local mounted
+    _game_fs_overlay_status mounted || return 1
+    GAME_FS[overlay_mounted]="$mounted"
 
     log_debug game-fs "install_ok=${GAME_FS[install_ok]} install_dir=${GAME_FS[install_dir]}"
     log_debug game-fs "runtime_dir=${GAME_FS[runtime_dir]}"
@@ -701,16 +701,60 @@ game_fs_paths() {
     [ "$upper" = "$lower" ] || printf 'upper\t%s\n' "$upper"
 }
 
-# 挂载点是否处于挂载状态
-game_fs_overlay_mounted() {
-    [ "${GAME_FS[overlay_enabled]:-0}" = "1" ] || return 1
+# 确认挂载状态后写回 0 或 1，无法确认时返回失败
+_game_fs_overlay_status() {
+    local -n _mounted_out="$1"
+    _mounted_out=0
+    [ "${GAME_FS[overlay_enabled]:-0}" = "1" ] || return 0
     local mount="${GAME_FS[overlay_mount]:-}"
-    [ -n "$mount" ] || return 1
+    if [[ "$mount" != /* ]]; then
+        log_error game-fs "overlay 挂载点必须是绝对路径：'$mount'"
+        return 1
+    fi
 
+    local status=0
     if command_exists mountpoint; then
-        mountpoint -q -- "$mount" 2>/dev/null
-    else
-        findmnt -n -M "$mount" >/dev/null 2>&1
+        mountpoint -q -- "$mount" 2>/dev/null || status=$?
+        case "$status" in
+            0) _mounted_out=1; return 0 ;;
+            32) return 0 ;;
+        esac
+    elif ! command_exists findmnt; then
+        log_error game-fs "检测 overlay 挂载需要 mountpoint 或 findmnt（util-linux）"
+        return 1
+    fi
+
+    # 读取完整挂载表，区分查无记录和读取失败
+    local canonical_mount targets target
+    if canonical_mount="$(realpath -m -- "$mount")"; then
+        if command_exists findmnt; then
+            targets="$(findmnt -rn -o TARGET)" || targets=""
+        else
+            # mountpoint 无法访问路径时，直接从内核挂载表读取挂载点
+            targets="$(cut -d ' ' -f 5 -- /proc/self/mountinfo)" || targets=""
+        fi
+        if [[ -n "$targets" ]]; then
+            while IFS= read -r target; do
+                printf -v target '%b' "$target"
+                if [[ "$target" == "$canonical_mount" ]]; then
+                    _mounted_out=1
+                    break
+                fi
+            done <<< "$targets"
+            return 0
+        fi
+    fi
+    log_error game-fs "无法确认 overlay 挂载状态：'$mount'"
+    return 1
+}
+
+_game_fs_overlay_require_unmounted() {
+    local mounted
+    _game_fs_overlay_status mounted || return 1
+    if [ "$mounted" -eq 1 ]; then
+        log_error game-fs "overlay 正在挂载: '${GAME_FS[overlay_mount]}'"
+        log_error game-fs "请先关闭游戏并卸载 overlay 后再执行"
+        return 1
     fi
 }
 
@@ -805,10 +849,7 @@ _game_fs_umount() {
             return $?
         fi
     fi
-    command_exists umount || {
-        log_error game-fs "没有可用的 overlay 卸载命令"
-        return 1
-    }
+    require_commands game-fs "没有可用的 overlay 卸载命令" umount || return 1
     if [ "$lazy" -eq 1 ]; then umount -l "$mount"; else umount "$mount"; fi
 }
 
@@ -818,25 +859,15 @@ game_fs_require_launchable() {
     [ "${GAME_FS[overlay_enabled]}" = "1" ] || return 0
     _game_fs_require_install || return 1
 
-    if game_fs_overlay_mounted; then
-        log_error game-fs "overlay 挂载点已处于挂载状态: '${GAME_FS[overlay_mount]}'"
-        log_error game-fs "请先关闭游戏并手动卸载后重试"
-        return 1
-    fi
+    _game_fs_overlay_require_unmounted || return 1
     _game_fs_require_released || return 1
 
     case "${GAME_FS[overlay_backend]}" in
         fuse)
-            command_exists fuse-overlayfs || {
-                log_error game-fs "未安装 fuse-overlayfs，无法使用 overlay.backend = fuse"
-                return 1
-            }
+            require_commands game-fs "未安装 fuse-overlayfs，无法使用 overlay.backend = fuse" fuse-overlayfs
             ;;
         kernel)
-            command_exists mount || {
-                log_error game-fs "未找到 mount，无法使用 overlay.backend = kernel"
-                return 1
-            }
+            require_commands game-fs "未找到 mount，无法使用 overlay.backend = kernel" mount
             ;;
         *)
             log_error game-fs "未知的 overlay backend: '${GAME_FS[overlay_backend]}'"
@@ -858,11 +889,7 @@ game_fs_mount() {
     local lower="${GAME_FS[overlay_lower]}"
     local backend="${GAME_FS[overlay_backend]}"
 
-    if game_fs_overlay_mounted; then
-        log_error game-fs "overlay 挂载点已处于挂载状态: '$mount'"
-        log_error game-fs "请先关闭游戏并手动卸载后重试"
-        return 1
-    fi
+    _game_fs_overlay_require_unmounted || return 1
 
     mkdir -p -- "$mount" "$upper" "$work" || {
         log_error game-fs "无法创建 overlay 目录: '$mount' / '$upper' / '$work'"
@@ -880,17 +907,11 @@ game_fs_mount() {
     local -a options=("lowerdir=$lower" "upperdir=$upper" "workdir=$work")
     case "$backend" in
         fuse)
-            command_exists fuse-overlayfs || {
-                log_error game-fs "未安装 fuse-overlayfs，无法使用 overlay.backend = fuse"
-                return 1
-            }
+            require_commands game-fs "未安装 fuse-overlayfs，无法使用 overlay.backend = fuse" fuse-overlayfs || return 1
             cmd=(fuse-overlayfs -f -o "$(IFS=,; echo "${options[*]}")" "$mount")
             ;;
         kernel)
-            command_exists mount || {
-                log_error game-fs "未找到 mount，无法使用 overlay.backend = kernel"
-                return 1
-            }
+            require_commands game-fs "未找到 mount，无法使用 overlay.backend = kernel" mount || return 1
             options+=("userxattr")
             cmd=(mount -t overlay overlay -o "$(IFS=,; echo "${options[*]}")" "$mount")
             ;;
@@ -900,6 +921,7 @@ game_fs_mount() {
             ;;
     esac
 
+    local mounted
     log_debug game-fs "挂载 overlay: $(quote_args "${cmd[@]}")"
     if [ "$backend" = fuse ]; then
         (
@@ -919,7 +941,8 @@ game_fs_mount() {
         local attempt
         for ((attempt = 0; attempt < 100; attempt++)); do
             _game_fs_fuse_running || break
-            if game_fs_overlay_mounted; then
+            _game_fs_overlay_status mounted || break
+            if [ "$mounted" -eq 1 ]; then
                 GAME_FS[overlay_mounted]=1
                 return 0
             fi
@@ -930,7 +953,7 @@ game_fs_mount() {
         return 1
     elif ! "${cmd[@]}"; then
         # 失败时按实际挂载状态清理
-        if game_fs_overlay_mounted; then
+        if _game_fs_overlay_status mounted && [ "$mounted" -eq 1 ]; then
             GAME_FS[overlay_mounted]=1
             GAME_FS[overlay_mounted_by_us]=1
         fi
@@ -941,7 +964,8 @@ game_fs_mount() {
     # 先登记所有权，再检查挂载点
     GAME_FS[overlay_mounted]=1
     GAME_FS[overlay_mounted_by_us]=1
-    if ! game_fs_overlay_mounted; then
+    _game_fs_overlay_status mounted || return 1
+    if [ "$mounted" -eq 0 ]; then
         log_error game-fs "overlay 挂载命令已执行，但挂载点未生效: '$mount'"
         return 1
     fi
@@ -955,8 +979,8 @@ game_fs_unmount() {
 
     local require_offline="${1:-1}"
     local backend="${GAME_FS[overlay_backend]}"
-    local mounted=0
-    game_fs_overlay_mounted && mounted=1
+    local mounted
+    _game_fs_overlay_status mounted || return 1
     if [ "$mounted" -eq 1 ] && [ "${GAME_FS[overlay_mounted_by_us]:-0}" != "1" ]; then
         log_error game-fs "检测到外部 overlay 挂载，拒绝自动卸载: '${GAME_FS[overlay_mount]}'"
         log_error game-fs "请手动卸载后再重新启动"
@@ -977,7 +1001,8 @@ game_fs_unmount() {
             log_warn game-fs "撤销本次 FUSE 服务；旧挂载的使用者后续访问可能失败"
             _game_fs_stop_fuse || return 1
             # 服务退出时可能已经自行卸载
-            if game_fs_overlay_mounted; then
+            _game_fs_overlay_status mounted || return 1
+            if [ "$mounted" -eq 1 ]; then
                 _game_fs_umount 1 || return 1
             fi
         else
@@ -1029,10 +1054,6 @@ game_fs_apply_launch_plan() {
 # 要求当前没有 overlay 挂载
 game_fs_require_offline() {
     _game_fs_require_init || return 1
-    if game_fs_overlay_mounted; then
-        log_error game-fs "overlay 正在挂载: '${GAME_FS[overlay_mount]}'"
-        log_error game-fs "请先关闭游戏并卸载 overlay 后再执行"
-        return 1
-    fi
+    _game_fs_overlay_require_unmounted || return 1
     _game_fs_require_released
 }

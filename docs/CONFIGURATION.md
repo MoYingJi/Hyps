@@ -144,7 +144,9 @@ runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按
 
 MinGW 构建只接受 `HYPS_MINGW_CC`、`HYPS_MINGW_CFLAGS` 环境覆盖，不继承宿主的 `CC`、`CFLAGS`。
 
-ToolSpec 的编译器结果也使用数组，执行、缓存指纹和编译数据库均保留完整编译器命令及参数。`development/gen-compile-db.sh` 只为 clangd 生成数据库，不参与实际构建。为了让编辑器结果稳定可预测，它不读取 `compile.*` 配置，也不读取 `HYPS_*` / `CC` / `CFLAGS` 环境变量；编译器按 ToolSpec 的工具链固定为 `gcc` 或 `x86_64-w64-mingw32-gcc`，flags 固定为 `-Wall -Wextra`。
+ToolSpec 的编译器结果也使用数组，执行、缓存指纹和编译数据库均保留完整编译器命令及参数。工具可在自己的 `toolspec.sh` 中设置 `TOOLSPEC_C_STANDARD`，未设置时沿用 `./init.sh --check` 显示的项目默认标准。
+
+`development/gen-compile-db.sh` 为 clangd 生成数据库。它按 ToolSpec 的工具链选择 `gcc` 或 `x86_64-w64-mingw32-gcc`，以固定的 `-Wall -Wextra` 代替用户的构建参数，其余参数从 ToolSpec 解析。
 
 ## DXVK 与 NVAPI
 

@@ -76,10 +76,7 @@ game_version_local() {
     if ! install_dir="$(game_install_dir "$game_exe")"; then
         return 1
     fi
-    if ! command_exists jq; then
-        log_error wuwa "查询鸣潮版本需要 jq"
-        return 1
-    fi
+    require_commands wuwa "查询鸣潮版本需要 jq" jq || return 1
 
     local root_config="$install_dir/launcherDownloadConfig.json"
     local common_config="$install_dir/launcherDownloadConfig/common.json"
@@ -138,10 +135,7 @@ game_version_remote() {
             return 1
             ;;
     esac
-    if ! command_exists curl || ! command_exists jq; then
-        log_error wuwa "查询鸣潮版本需要 curl 和 jq"
-        return 1
-    fi
+    require_commands wuwa "查询鸣潮版本需要 curl 和 jq" curl jq || return 1
 
     # 接口强制 gzip，必须 --compressed
     local raw

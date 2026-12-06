@@ -67,7 +67,7 @@ command_time_today() {
 
             printf "%s\t%s\t%s %s\n" "$(style_quote bright_blue "$game_name")" "$(style_quote bright_black "$last_start_time")" "$today_status" "$(style_quote bright_black "($reset_time)")"
         done
-    } | column -t -s $'\t'
+    } | print_table
 }
 
 help_time_list() {
@@ -109,7 +109,7 @@ command_time_list() {
                 "$total_dur_formatted" \
                 "$(style_quote bright_black "$last_start_time")"
         done
-    } | column -t -s $'\t' -o '' -R 2,3
+    } | print_table -o '' -R 2,3
 }
 
 help_time_report() {
@@ -331,7 +331,7 @@ command_time_report() {
         {
             printf '%s\t%s\n' "$(style_quote bright_black "游戏名")" "$(style_quote bright_blue "$game_name")"
             printf '%s\t%s\n' "$(style_quote bright_black "记录")" "$(style_quote bright_black "暂无记录")"
-        } | column -t -s $'\t'
+        } | print_table
         return 0
     fi
 
@@ -401,7 +401,7 @@ command_time_report() {
             "$(style_quote bright_black "下次刷新")" "$(style_quote bright_blue "$(format_time "$next_start")")"
         [ "$has_daily" -eq 0 ] || printf '%s\t%s\n' \
             "$(style_quote bright_black "距下次刷新")" "$(format_dur "$countdown")"
-    } | column -t -s $'\t'
+    } | print_table
 
     if [ "${#bounds[@]}" -eq $((days + 1)) ] && [ -n "$day_start" ]; then
         local today_wday heat_tz=""

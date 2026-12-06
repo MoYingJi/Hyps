@@ -77,3 +77,18 @@ style_quote() {
 style_table_header() {
     style_quote bright_white,bold "$1"
 }
+
+# 对齐标准输入的制表符分隔表格，column 不可用或不支持所用参数时保留原文
+# shellcheck disable=SC2120 # column 的额外参数可省略
+print_table() {
+    local rows formatted
+    IFS= read -r -d '' rows || true
+    if command -v column >/dev/null 2>&1 &&
+        formatted="$(printf '%s' "$rows" | column -t -s $'\t' "$@" 2>/dev/null)"; then
+        if [[ -n "$formatted" ]]; then
+            printf '%s\n' "$formatted"
+        fi
+    else
+        printf '%s' "$rows"
+    fi
+}

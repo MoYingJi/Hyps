@@ -124,6 +124,10 @@ feat_fs_detect_apply() {
 
 feat_fs_detect_pre_start() {
     config_is_true features.fs_detect.enabled || return 0
+    if ! command_exists findmnt || ! command_exists lsblk; then
+        log_warn fs-detect "文件系统检测需要 findmnt 和 lsblk（util-linux），已跳过游戏目录和 Wine Prefix 检测"
+        return 0
+    fi
 
     local writable game_blkfs
     if [ "${GAME_FS[install_ok]:-0}" = "1" ]; then

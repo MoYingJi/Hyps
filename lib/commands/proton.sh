@@ -33,5 +33,5 @@ command_proton_list() {
                 printf "%s\t%s\n" "$(style_quote bright_blue "$name")" "$(style_quote bright_black "$proton")"
             done
         done
-    } | column -t -s $'\t'
+    } | print_table
 }

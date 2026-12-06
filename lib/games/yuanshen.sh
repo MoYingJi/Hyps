@@ -120,15 +120,22 @@ gi_fps_unlock_compile() {
 gi_fps_unlock_grant_cap() {
     local bin="$1"
     local script='
+        command -v setcap >/dev/null 2>&1 || {
+            printf "%s\n" "[fpsunlock] 为原神帧率解锁器授予 cap_sys_ptrace 需要 setcap，当前提权环境找不到该命令，请检查系统的 capability 工具包和提权后的 PATH" >&2
+            exit 1
+        }
         [ -f "$1" ] && [ ! -L "$1" ] || exit 1
-        chown root:root "$1"
-        chmod 755 "$1"
+        chown root:root "$1" &&
+        chmod 755 "$1" &&
         setcap cap_sys_ptrace+ep "$1"
     '
     sudo_request "设置 fps 解锁器的所有者、权限和能力" sh -c "$script" sh "$bin"
 }
 
 gi_fps_unlock_prepare() {
+    # 已授权的缓存可以直接复用，setcap 在实际授权时用提权后的 PATH 检查
+    require_commands fpsunlock "原神帧率解锁需要 getcap 检查 cap_sys_ptrace，请安装系统的 capability 工具包" getcap || exit 1
+
     local bin
     bin="$(cache_bin_path unlocker)"
 
@@ -309,7 +316,7 @@ gi_patch_d3d12_compile() {
     cp "$GI_PATCH_D3D12_OFFICIAL" "$output" || die 1 gi-patch-d3d12 "无法创建补丁副本: $output"
     pushd "$PROJECT_ROOT/tools/genshin-d3d12" >/dev/null || die 1 gi-patch-d3d12 "无法进入工具目录"
     if [ "$GI_PATCH_D3D12_IMPL" = "bytes" ]; then
-        command_exists python3 || die 1 gi-patch-d3d12 "bytes 实现需要 python3"
+        require_commands gi-patch-d3d12 "bytes 实现需要 python3" python3 || exit 1
         python3 "$GI_PATCH_D3D12_PATCHER" "$output" --mode d3d12 || die 1 gi-patch-d3d12 "使用 bytes 实现更新缓存失败"
     elif command_exists uv; then
         # 只使用系统解释器：uv 默认可能选中 free-threaded 版 Python，而 UnityPy 的依赖 astc-encoder-py 在其上无法安装

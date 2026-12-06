@@ -16,6 +16,8 @@ wrapper_default_systemd_unit() {
     _default_out["state"]="${dependency[state]}"
     _default_out["reason"]="${dependency[reason]}"
     [[ "${dependency[state]}" == resolved ]] || return 0
+    require_commands wrapper "生成默认单元名需要 systemd-escape，请安装该命令或显式设置 systemd_run.unit" \
+        systemd-escape || return 1
     local escaped
     escaped="$(systemd-escape -- "hyps-${dependency[value]}")" || return 1
     _default_out["value"]="app-hyps-$escaped"

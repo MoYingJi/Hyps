@@ -72,8 +72,10 @@ for spec in "$ROOT"/tools/*/toolspec.sh; do
     for backend in "${TOOLSPEC_BACKENDS[@]}"; do
         if toolspec_backend_available "$backend"; then
             backends+=("$backend")
+        elif ! command -v pkg-config >/dev/null 2>&1; then
+            echo "警告：未安装 pkg-config，无法检测 $TOOLSPEC_NAME 的 $backend 后端" >&2
         else
-            echo "警告：未检测到 $TOOLSPEC_NAME 的 $backend 后端依赖 (pkg-config 模块 $(toolspec_backend_pkg "$backend"))，将不编译该后端" >&2
+            echo "警告：未检测到 $TOOLSPEC_NAME 的 $backend 后端依赖 (pkg-config 模块 $(toolspec_backend_pkg "$backend"))，跳过该后端" >&2
         fi
     done
 

@@ -3,6 +3,9 @@
 [[ -n "${__UTILS_HOST_INTEGRATIONS_SH_LOADED:-}" ]] && return 0
 __UTILS_HOST_INTEGRATIONS_SH_LOADED=1
 
+#shellcheck source=command.sh
+source "$SCRIPT_DIR/utils/command.sh"
+
 declare -ga HOST_INTEGRATION_PATHS=()
 declare -ga HOST_INTEGRATION_MATCHERS=()
 declare -ga HOST_INTEGRATION_REFRESHERS=()
@@ -21,8 +24,12 @@ host_integration_declare() {
 host_integration_with_lock() (
     local path="$1" lock_fd
     shift
+    require_commands host-integration "写入和清理宿主集成文件需要 flock（util-linux）" flock || return 1
     exec {lock_fd}<"${path%/*}" || return 1
-    flock -x "$lock_fd" || return 1
+    if ! flock -x "$lock_fd"; then
+        log_error host-integration "无法锁定宿主集成目录：${path%/*}"
+        return 1
+    fi
     "$@"
 )
 

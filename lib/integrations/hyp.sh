@@ -116,6 +116,8 @@ _integration_hyp_load_branches() {
     _integration_hyp_get_api_domain domain "$variant" || return 1
     _integration_hyp_get_launcher_id launcher_id "$variant" "$game" || return 1
 
+    require_commands hyp "查询版本需要 curl 和 jq" curl jq || return 1
+
     # curl 与 jq 的错误都直接输出到 stderr (jq 的 API 错误来自 halt_error)，不经过捕获
     if ! body="$(curl -fsS "https://$domain/hyp/hyp-connect/api/getGameBranches?launcher_id=$launcher_id")"; then
         log_error hyp "无法请求游戏分支信息 (variant=$variant)"

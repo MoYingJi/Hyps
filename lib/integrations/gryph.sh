@@ -26,10 +26,7 @@ integration_gryph_decrypt_config() {
         log_error gryph "找不到游戏配置文件: $config_file"
         return 1
     fi
-    if ! command_exists openssl; then
-        log_error gryph "需要 openssl 才能解密 $config_file"
-        return 1
-    fi
+    require_commands gryph "需要 openssl 才能解密 $config_file" openssl || return 1
     if ! _plaintext="$(openssl enc -d -aes-256-cbc \
         -K "$GRYPH_LAUNCHER_AES_KEY" -iv "$GRYPH_LAUNCHER_AES_IV" \
         -in "$config_file")"; then
@@ -118,10 +115,7 @@ _integration_gryph_get_latest_raw() {
         log_error gryph "缺少 $game ($variant) 的 appCode 或 channel"
         return 1
     fi
-    if ! command_exists curl || ! command_exists jq; then
-        log_error gryph "查询版本需要 curl 和 jq"
-        return 1
-    fi
+    require_commands gryph "查询版本需要 curl 和 jq" curl jq || return 1
 
     url="$base/game/get_latest?appcode=$appcode&channel=$channel&sub_channel=$sub_channel"
     [ -n "$version" ] && url="$url&version=$version"

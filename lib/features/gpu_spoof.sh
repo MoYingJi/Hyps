@@ -322,10 +322,7 @@ EOF
 
 gpu_spoof_manifest_is_owned() {
     local path="$1"
-    if ! command_exists jq; then
-        log_error gpu-spoof "校验 Vulkan 层清单需要 jq"
-        return 2
-    fi
+    require_commands gpu-spoof "校验 Vulkan 层清单需要 jq" jq || return 2
 
     jq -es --arg name "$GPU_SPOOF_LAYER_NAME" --arg suffix "/bin/$GPU_SPOOF_LIBRARY" '
         length == 1 and (

@@ -243,18 +243,18 @@ command_game_list() {
         rows+="$line"$'\n'
     done
 
-    printf "%s" "$rows" | column -t -s $'\t'
+    printf "%s" "$rows" | print_table
 }
 
 help_game_list() {
     echo "  game list [--all] [--size] [--version]  列出已配置的游戏及状态；--all 包含未配置的游戏"
 }
 
-# 输出单个信息小节，键值用制表符分隔，交给 column 对齐
+# 输出单个信息小节，键值用制表符分隔
 _game_info_section() {
     local title="$1"
     printf '\n%s\n' "$(style_quote bright_white,bold "$title")"
-    column -t -s $'\t' | sed 's/^/  /'
+    print_table | sed 's/^/  /'
 }
 
 _game_info_kv() {
@@ -642,7 +642,7 @@ command_game_outdated() {
         report="$(_game_outdated_collect "$game_name" report)"
         local collect_status=$?
         [ "$collect_status" -ne 2 ] || die 1 game-outdated "游戏不支持版本检查: $game_name"
-        [ -z "$report" ] || printf '%s\n' "$report" | column -t -s $'\t'
+        [ -z "$report" ] || printf '%s\n' "$report" | print_table
         return "$collect_status"
     else
         local results="" game_config game_name row
@@ -673,7 +673,7 @@ command_game_outdated() {
                 "$(style_table_header "状态")" \
                 "$(style_table_header "预下载")"
             printf "%s" "$results"
-        } | column -t -s $'\t'
+        } | print_table
 
         return "$errors"
     fi

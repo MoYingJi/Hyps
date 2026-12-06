@@ -1,10 +1,12 @@
 #!/hint/bash
 
-# ToolSpec: 描述一个 C 工具的编译输入 (源文件, 后端, 宏, 链接库)
+# ToolSpec: 描述一个 C 工具的编译输入 (源文件, 后端, 宏, 链接库, 额外的开发头文件)
 # 运行时与 development/gen-compile-db.sh 共用; 本文件不依赖日志与配置, 可被单独 source
 
 [[ -n "${__UTILS_TOOLSPEC_SH_LOADED:-}" ]] && return 0
 __UTILS_TOOLSPEC_SH_LOADED=1
+
+HYPS_DEFAULT_C_STANDARD=gnu23
 
 # toolspec_load <工具目录>
 # 清空上一次的 TOOLSPEC_* 后读取 <工具目录>/toolspec.sh
@@ -18,11 +20,14 @@ toolspec_load() {
     TOOLSPEC_NAME="$(basename "$dir")"
     # shellcheck disable=SC2034 # 默认值, spec 可覆盖
     TOOLSPEC_TOOLCHAIN=host
+    TOOLSPEC_C_STANDARD="$HYPS_DEFAULT_C_STANDARD"
     TOOLSPEC_CFLAGS=()
     TOOLSPEC_INCLUDES=()
     TOOLSPEC_SOURCES=()
     TOOLSPEC_DEPS=()
     TOOLSPEC_BACKENDS=()
+    # shellcheck disable=SC2034 # 供 toolspec_runtime_build 检查
+    TOOLSPEC_REQUIRED_HEADERS=()
 
     # shellcheck source=/dev/null
     source "$dir/toolspec.sh"
@@ -37,7 +42,7 @@ toolspec_backend_pkg() {
 toolspec_backend_available() {
     local pkg
     pkg="$(toolspec_backend_pkg "$1")"
-    [[ -z "$pkg" ]] || pkg-config --exists "$pkg"
+    [[ -z "$pkg" ]] || { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists "$pkg"; }
 }
 
 _toolspec_is_backend() {
@@ -89,7 +94,7 @@ toolspec_resolve() {
     done
 
     TOOLSPEC_RESULT_CC=("${_user_cc[@]}")
-    TOOLSPEC_RESULT_CFLAGS=("${_user_cflags[@]}" -std=gnu23 "${TOOLSPEC_CFLAGS[@]}")
+    TOOLSPEC_RESULT_CFLAGS=("${_user_cflags[@]}" "-std=$TOOLSPEC_C_STANDARD" "${TOOLSPEC_CFLAGS[@]}")
     for d in "${TOOLSPEC_INCLUDES[@]}"; do
         if [[ "$d" == . ]]; then
             TOOLSPEC_RESULT_CFLAGS+=("-I$TOOLSPEC_DIR")

@@ -45,7 +45,7 @@
 - [x] 【原神】使用 FPS Unlocker 解锁帧率
 - [x] 【原神】强制 D3D12 图形 API（需要额外依赖）
 - [x] 【崩坏：星穹铁道】注册表解锁帧率（需要 python3）
-- [x] 【明日方舟：终末地】通过官方启动器直接启动游戏（需要 mingw-w64）
+- [x] 【明日方舟：终末地】通过或伪装官方启动器直接启动游戏（需要 mingw-w64）
 
 终末地的父进程检查与替身配置见 [docs/endfield-surrogate.md](endfield-surrogate.md)
 
@@ -56,22 +56,15 @@
 
 ## 依赖
 
- - `bash`: 主要的脚本用它编写
- - 一些基础的工具，如 `coreutils`、`grep`、`awk`、`sed`、`pkill`、`pgrep`、`sudo` 等
- - 下面列出的 Runner 中的依赖。主要就是一些版本的 Proton 和 umu-launcher
- - `sha256sum`、`md5sum`: 用来校验要编译的小工具，和验证游戏文件完整性
- - `curl`、`jq`、`openssl`: 查询游戏最新版本（`game outdated`）
- - `gcc`: 用 C 写的小工具
-    - `tools/fpsunlock/unlocker.c` (还额外需要 `setcap`、`getcap`)
-    - `tools/xwin-watch/xwin-watch.c`
-    - `tools/gpu-spoof/vk_gpuspoof.c` (Vulkan 层，编译需 `vulkan-headers`；仅 `features.gpu_spoof.enabled` 时才会编译)
- - `x86_64-w64-mingw32-gcc` (mingw-w64): 交叉编译 Windows 小程序
-    - `tools/gryph-surrogate/gryph-surrogate.c`
-    - `tools/dll-injector/dll-injector.c`
- - `python3`: 一个用 python3 写的小工具
-    - `tools/starrail-fps.py`
-    - `tools/genshin-d3d12/patch-unitypy.py` (还额外需要 UnityPy，系统中安装了 uv 时会自动处理)
-    - `tools/genshin-d3d12/patch-bytes.py` (另一个原生实现，直接按字节改)
+Hyps 需要 x86_64 Linux 和 Bash 4.4 或更新版本。进入项目目录后，运行 `./init.sh --check` 查看环境检查结果。Proton 和启动环境的选择见 [Runner](#runner)。
+
+### 可选功能的额外依赖
+
+编译器需要支持 `./init.sh --check` 中显示的 C 标准。
+
+- **宿主 C 工具**需要宿主 C 编译器。编译 Vulkan 显卡伪装层还需要 Vulkan 开发头文件（`vulkan-headers`）。
+- **终末地替身和 DLL 注入器**需要 MinGW-w64 交叉编译器，默认使用 `x86_64-w64-mingw32-gcc`。
+- **原神 D3D12 的 `unitypy` 实现**需要 `uv` 或已安装 UnityPy 的系统 Python。
 
 ## Runner
 

@@ -54,7 +54,7 @@ config_declare starrail.reg_fps.val uint --in game-instance --default 120 --when
 starrail_reg_fps_load_config() {
     config_is_true starrail.reg_fps.enabled || return 0
 
-    command_exists python3 || die 1 starrail-reg-fps "未安装 python3，无法注册表解锁帧率"
+    require_commands starrail-reg-fps "未安装 python3，无法注册表解锁帧率" python3 || exit 1
 
     register_hook prepare starrail_reg_fps_prepare
 }

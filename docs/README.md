@@ -45,9 +45,7 @@
 - [x] 【原神】使用 FPS Unlocker 解锁帧率
 - [x] 【原神】强制 D3D12 图形 API（需要额外依赖）
 - [x] 【崩坏：星穹铁道】注册表解锁帧率（需要 python3）
-- [x] 【明日方舟：终末地】通过或伪装官方启动器直接启动游戏（需要 mingw-w64）
-
-终末地的父进程检查与替身配置见 [docs/endfield-surrogate.md](endfield-surrogate.md)
+- [x] 【明日方舟：终末地】通过或伪装官方启动器直接启动游戏（需要 mingw-w64），见 [endfield-surrogate.md](endfield-surrogate.md)
 
 目前 **不支持** 的功能：
 

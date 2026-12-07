@@ -10,45 +10,47 @@ source "$SCRIPT_DIR/libs.sh"
 #shellcheck source=../environment.sh
 source "$SCRIPT_DIR/environment.sh"
 
-# --- 容器字段 ---
+# 游戏目标
+declare -g  LP_GAME_EXE=""      # 实际运行的游戏 exe
+declare -g  LP_GAME_CWD=""      # 实际运行的游戏工作目录
+declare -ga LP_GAME_ARGS=()     # game.args，追加在游戏 exe 之后的参数
+declare -g  LP_GAME_HANDLER="launch_plan_default_game_handler"  # 契约见 game_handler.sh
 
-declare -ga LP_ARGS=()              # game.args，追加在游戏 exe 之后的参数
-declare -ga LP_RUNNER_WRAPPER=()    # 系统级包装器链 (mangohud/gamescope/systemd-run...)
-declare -ga LP_RUNNER_TARGET=()     # runner 的目标命令 (handler 产物或批处理命令)
-declare -ga LP_LD_PRELOAD=()        # 需要注入的 LD_PRELOAD 库列表
-declare -ga LP_COMMAND=()           # 最终组装好的启动命令
+# 批处理片段
+declare -g LP_PREPARE_SNIPPET="" # 准备片段，脚本模式下写入整份 .bat，直接模式下单独运行
+declare -g LP_BEFORE_SNIPPET=""  # 游戏启动前执行，存在即采用脚本模式
+declare -g LP_AFTER_SNIPPET=""   # 游戏退出后执行，存在即采用脚本模式
 
-declare -g LP_GAME_HANDLER="launch_plan_default_game_handler"  # 游戏 handler 函数名，契约见 game_handler.sh
+# 宿主侧启动命令
+declare -ga LP_RUNNER_WRAPPER_CHAIN=()  # runner 外层包装器链的 argv
+declare -ga LP_RUNNER_TARGET=()         # runner 的目标命令，由 handler 或批处理模式生成
+declare -ga LP_COMMAND=()               # 包装器链、runner 命令和目标命令组成的 argv
+declare -ga LP_LD_PRELOAD=()            # 需要注入的 LD_PRELOAD 库列表
 
-declare -g    LP_PID=""              # 启动的游戏进程 PID
-declare -g    LP_PID_STARTTIME=""    # 游戏进程启动时间，用于校验身份，防止 PID 复用误杀
-declare -g    LP_GAME_EXE=""         # 实际运行的游戏 exe (overlay 开启时为挂载点路径)
-declare -g    LP_GAME_CWD=""         # 实际运行的游戏工作目录
-
-declare -g    LP_PREPARE_SNIPPET=""     # 准备片段: 脚本模式下写入整份 .bat，直接模式下单独运行一次
-declare -g    LP_BEFORE_SNIPPET=""      # 游戏启动前的 .bat 片段: 存在即采用脚本模式
-declare -g    LP_AFTER_SNIPPET=""       # 游戏退出后的 .bat 片段: 存在即采用脚本模式
+# 启动后的进程身份
+declare -g LP_PID=""            # 主启动进程的 PID，对应最外层 wrapper 或 runner
+declare -g LP_PID_STARTTIME=""  # 主启动进程的启动时间，用于检测 PID 复用
 
 # --- 游戏参数 (game.args) ---
 
 launch_plan_args_set() {
-    LP_ARGS=("$@")
+    LP_GAME_ARGS=("$@")
 }
 #shellcheck disable=SC2178
 launch_plan_args_get() {
     local -n _out="$1"
-    _out=("${LP_ARGS[@]}")
+    _out=("${LP_GAME_ARGS[@]}")
 }
 
-# --- runner wrapper (系统级包装器链) ---
+# --- runner wrapper 链 ---
 
 launch_plan_runner_wrapper_prepend() {
-    LP_RUNNER_WRAPPER=("$@" "${LP_RUNNER_WRAPPER[@]}")
+    LP_RUNNER_WRAPPER_CHAIN=("$@" "${LP_RUNNER_WRAPPER_CHAIN[@]}")
 }
 #shellcheck disable=SC2178
-launch_plan_runner_wrapper_get() {
+launch_plan_runner_wrapper_chain_get() {
     local -n _out="$1"
-    _out=("${LP_RUNNER_WRAPPER[@]}")
+    _out=("${LP_RUNNER_WRAPPER_CHAIN[@]}")
 }
 
 # --- 游戏目标 handler (独占) ---
@@ -182,7 +184,7 @@ launch_plan_get_cwd() {
     printf '%s' "$LP_GAME_CWD"
 }
 
-# 收集游戏进程及其全部子孙进程，每行输出 "pid<TAB>starttime"
+# 收集主启动进程及其全部子孙进程，每行输出 "pid<TAB>starttime"
 # 只包含仍存活且身份匹配的进程，PID 复用或已退出时跳过
 launch_plan_process_collect() {
     #shellcheck disable=SC2178
@@ -207,7 +209,7 @@ launch_plan_process_collect() {
         starttimes[$pid]="${fields[19]:-0}"
     done
 
-    # 从游戏进程开始广度优先遍历，按当前扫描到的身份输出
+    # 从主启动进程开始广度优先遍历，按当前扫描到的身份输出
     local -A seen=()
     local -a queue=("$LP_PID")
     local child
@@ -224,7 +226,7 @@ launch_plan_process_collect() {
     done
 }
 
-# runner 前缀: runner wrapper + runner.exe + runner.args
+# runner 前缀由包装器链、runner.exe 和 runner.args 组成
 #shellcheck disable=SC2178
 launch_plan_runner_prefix_get() {
     local -n _out="$1"
@@ -234,7 +236,7 @@ launch_plan_runner_prefix_get() {
     config_read runner.exe runner_exe
     config_read_array runner.args runner_args
 
-    _out=("${LP_RUNNER_WRAPPER[@]}" "$runner_exe" "${runner_args[@]}")
+    _out=("${LP_RUNNER_WRAPPER_CHAIN[@]}" "$runner_exe" "${runner_args[@]}")
 }
 
 # 启动模式选择
@@ -279,7 +281,7 @@ launch_plan_run() {
     LD_PRELOAD="$ld_preload" "${cmd[@]}" &
     LP_PID="$!"
     LP_PID_STARTTIME="$(process_starttime "$LP_PID")"
-    log_debug lifecycle "游戏进程 PID: $LP_PID"
+    log_debug lifecycle "主启动进程 PID: $LP_PID"
     popd > /dev/null || die 1 lifecycle "无法切换回项目根目录"
 
     local now_ns dur_ns

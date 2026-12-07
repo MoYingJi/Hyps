@@ -28,7 +28,7 @@ config_read_array game.args args
 | `--in <层级列表>` | 允许写入的配置层，逗号分隔，默认 `global,game-instance` |
 | `--when <布尔键>` | 控制批量校验和有效值展示的适用范围，直接读取仍校验 |
 | `--required` | 要求值存在且非空 |
-| `--validate <函数>` | 接受规范化后的值，返回 `0` 表示通过 |
+| `--validate <函数>` | 接受规范化后的值和结构（`scalar` 或 `array`），返回 `0` 表示通过 |
 | `--description <说明>` | 供 `config schema` 展示 |
 
 默认值函数使用 `config_resolve <键> <结果数组> "$2"` 读取依赖，沿用调用时的视图。依赖未设置或需要游戏上下文时，函数可以将对应的 `state` 和 `reason` 写回。循环依赖会报错，结果不缓存。默认值与校验函数只计算结果，失败时返回非零。相同声明可重复注册，不同内容的重复声明报错。
@@ -115,7 +115,7 @@ local pid="$!"
 
 | 命令 | 环境作用域 |
 | --- | --- |
-| 游戏 wrapper → runner → 游戏 | 解析后的游戏环境，附加 Launch Plan 的 `LD_PRELOAD` |
+| runner wrapper 链 → runner → 游戏 | 解析后的游戏环境，附加 Launch Plan 的 `LD_PRELOAD` |
 | 直接模式的准备批处理 runner | 同一份游戏环境，不附加游戏 preload；失败时停止启动并清理 |
 | 脚本模式的 prepare / before / 游戏 / after | 同一次 runner 调用，共享环境与 preload |
 | 编译、补丁、挂载、下载、窗口监控等宿主工具 | 原始宿主环境 |

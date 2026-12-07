@@ -175,7 +175,7 @@ _config_evaluate() {
             log_error config "配置项 '$_cfg_eval_key' 的校验函数 '$_cfg_eval_fn' 不存在"
             return 1
         fi
-        "$_cfg_eval_fn" "$_cfg_eval_value" || {
+        "$_cfg_eval_fn" "$_cfg_eval_value" "$_cfg_eval_kind" || {
             log_error config "配置项 '$_cfg_eval_key' 的值 '$_cfg_eval_value' 无效 (${_cfg_eval_out[source]})"
             return 1
         }

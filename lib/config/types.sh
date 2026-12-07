@@ -46,7 +46,14 @@ _config_normalize() {
             ;;
     esac
     case "$_cfg_type" in
-        string | 'string|array' | args) ;;
+        string | 'string|array') ;;
+        args)
+            # 只有引号可能导致分词失败，普通参数留到读取数组时再拆分
+            if [[ "$_cfg_type_value" == *[\"\']* ]]; then
+                local -a _cfg_type_words=()
+                split_args "$_cfg_type_value" _cfg_type_words "$_cfg_type_origin 配置项 '$_cfg_type_key'" || return 1
+            fi
+            ;;
         bool)
             if isy "$_cfg_type_value"; then
                 _cfg_type_value=true

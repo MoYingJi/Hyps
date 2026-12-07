@@ -4,6 +4,8 @@
 source "$SCRIPT_DIR/core/log.sh"
 #shellcheck source=state.sh
 source "$SCRIPT_DIR/config/state.sh"
+#shellcheck source=schema.sh
+source "$SCRIPT_DIR/config/schema.sh"
 #shellcheck source=value.sh
 source "$SCRIPT_DIR/config/value.sh"
 
@@ -26,7 +28,7 @@ _config_parse_file() {
     local pending_value=""
     local pending_type=""
     local pending_line=0
-    local stripped_line value_closed
+    local line_with_tail stripped_line value_closed
     local current_section=""
 
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -34,6 +36,7 @@ _config_parse_file() {
 
         # 去除首尾空白
         line="${line#"${line%%[![:space:]]*}"}"   # 去除前导空白
+        line_with_tail="$line"
         line="${line%"${line##*[![:space:]]}"}"   # 去除尾随空白
 
         # 跳过空行和注释
@@ -49,13 +52,12 @@ _config_parse_file() {
         fi
 
         # 解析 key=value
-        if [[ -z "$pending_key" ]] && [[ "$line" =~ ^([^=]+)=(.*)$ ]]; then
+        if [[ -z "$pending_key" ]] && [[ "$line_with_tail" =~ ^([^=]+)=(.*)$ ]]; then
             local key="${BASH_REMATCH[1]}"
             local value="${BASH_REMATCH[2]}"
             key="${key#"${key%%[![:space:]]*}"}"
             key="${key%"${key##*[![:space:]]}"}"
             value="${value#"${value%%[![:space:]]*}"}"
-            value="${value%"${value##*[![:space:]]}"}"
             # 如果有节前缀，添加到键名中
             [[ -z "$current_section" ]] || key="${current_section}.${key}"
             [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] ||
@@ -66,7 +68,7 @@ _config_parse_file() {
                 '('*) pending_type=paren ;;
                 *) pending_type=scalar ;;
             esac
-            _config_scan_value_line value value_closed "$pending_type" "$file:$line_no 配置项 '$key'" || return $?
+            _config_scan_value_line value value_closed "$pending_type" "$file:$line_no 配置项 '$key'" "$key" || return $?
 
             if [[ "$pending_type" != scalar && "$value_closed" != true ]]; then
                 pending_key="$key"
@@ -77,6 +79,7 @@ _config_parse_file() {
             fi
         elif [[ -n "$pending_key" ]]; then
             stripped_line="$line"
+            [[ "$pending_type" != paren ]] || stripped_line="$line_with_tail"
             _config_scan_value_line stripped_line value_closed "$pending_type" "$file:$line_no 配置项 '$pending_key'" || return $?
 
             if [[ "$pending_type" == "square" ]]; then
@@ -86,7 +89,7 @@ _config_parse_file() {
                     pending_value+=", $stripped_line"
                 fi
             else  # paren
-                pending_value+=" $stripped_line"
+                pending_value+=$'\n'"$stripped_line"
             fi
 
             # 检查是否已闭合
@@ -119,8 +122,15 @@ _config_scan_value_line() {
         if [[ "$_cfg_line_rest" == '"'* || "$_cfg_line_rest" == "'"* ]]; then
             read_quoted_string "$_cfg_line_rest" _cfg_line_ignored _cfg_line_rest "$_cfg_line_origin" || return $?
         else
-            _cfg_line="${_cfg_line%%#*}"
-            return 0
+            local _cfg_line_schema
+            if [[ "$_cfg_line_rest" == *[\"\']* ]]; then
+                _config_schema_key "$5" _cfg_line_schema
+                [[ "${CONFIG_SCHEMA[$_cfg_line_schema.type]:-}" != args ]] || _cfg_line_type=args
+            fi
+            if [[ "$_cfg_line_type" == scalar ]]; then
+                _cfg_line="${_cfg_line%%#*}"
+                return 0
+            fi
         fi
     fi
 
@@ -129,6 +139,12 @@ _config_scan_value_line() {
             '#'*)
                 _cfg_line="${_cfg_line:0:${#_cfg_line}-${#_cfg_line_rest}}"
                 break
+                ;;
+            \\[\"\']*)
+                if [[ "$_cfg_line_type" == paren || "$_cfg_line_type" == args ]]; then
+                    _cfg_line_rest="${_cfg_line_rest:2}"
+                    continue
+                fi
                 ;;
             '"'* | "'"*)
                 read_quoted_string "$_cfg_line_rest" _cfg_line_ignored _cfg_line_rest "$_cfg_line_origin" || return $?
@@ -141,7 +157,10 @@ _config_scan_value_line() {
         _cfg_line_rest="${_cfg_line_rest:1}"
     done
 
-    _cfg_line="${_cfg_line%"${_cfg_line##*[![:space:]]}"}"
+    # 圆括号内的行尾空白可能被转义，留给参数分词器处理
+    if [[ "$_cfg_line_type" != paren ]]; then
+        _cfg_line="${_cfg_line%"${_cfg_line##*[![:space:]]}"}"
+    fi
 }
 
 _config_store_value() {

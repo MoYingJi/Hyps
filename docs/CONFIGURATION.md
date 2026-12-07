@@ -19,7 +19,7 @@ local -a args=()
 config_read_array game.args args
 ```
 
-类型：`string`、`bool`、`uint`、`int`、`path`、`array`、`args`、`string|array`、`enum`、`size`。`args` 接受数组或按空白分隔的字符串，通过 `config_read_array` 读取参数数组；`string|array` 接受标量或数组并保留结构；`enum` 用 `--choices a,b` 指定可选值，`size` 保留 `10G` 这类表达式。其他声明选项：
+类型：`string`、`bool`、`uint`、`int`、`path`、`array`、`args`、`string|array`、`enum`、`size`。`args` 接受数组或参数字符串，通过 `config_read_array` 读取参数数组；`string|array` 接受标量或数组并保留结构；`enum` 用 `--choices a,b` 指定可选值，`size` 保留 `10G` 这类表达式。其他声明选项：
 
 | 选项 | 契约 |
 | --- | --- |
@@ -43,6 +43,8 @@ config_read_array game.args args
 - `config_validate [前缀...]` 检查当前适用的声明和必需值，多个前缀取并集，无匹配声明时报错。未加载游戏时允许暂缓需要游戏上下文的项
 
 缺失、空字符串、`false`、空数组互不等价。标量仍允许转换，如 `"1"` 可用于整数配置；数组不能用于标量类型。引号包裹的内容始终是标量，不根据去掉引号后的内容再次推断数组。布尔拼写错误会报错，整数按十进制规范化，相对路径以项目根目录为基准。数组支持 `[a, b]` 与 `(a b)`，仅支持一维字符串和方括号末尾逗号，不执行 shell 表达式。数组在输入时完整校验，配置解析保留文件行号，格式错误或文件不可读时终止。
+
+`args` 字符串和圆括号数组都支持引号拼接。引号外的反斜杠可转义空格、Tab 和引号。`(--name="hello world" one\ two)` 会传入 `--name=hello world` 和 `one two` 两个参数。
 
 `path` 类型在规范化时把开头的 `~` 和 `~/` 展开为 `$HOME`，展开发生在模板引用之后、`realpath` 之前，因此引号不影响结果。`~user` 形式无法可靠解析，直接报错；`HOME` 未设置时报错；其他位置的 `~` 属于路径本身，保持字面。`string` 类型不展开，`runner.protonpath`、`mangohud.exe` 这类需要接受程序名或 Proton 名称的键仍是 `string`。
 
@@ -129,20 +131,16 @@ runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按
 
 ### 构建设置
 
-构建配置由 `config/build.sh` 独立处理，在 `load_config` 通过 `build_read_args` 按下表的优先级生成参数数组。
+构建设置优先取表中第一个已设置的环境变量，其次取配置值。
 
-| 内部结果 | 环境覆盖，从高到低 | 配置与默认值 |
+| 配置项 | 环境变量，从高到低 | 默认值 |
 | --- | --- | --- |
-| `BUILD_CC` | `HYPS_CC` > `CC` | `compile.CC`，默认 `gcc` |
-| `BUILD_CFLAGS` | `HYPS_CFLAGS` > `CFLAGS` | `compile.CFLAGS`，默认空数组 |
-| `BUILD_MINGW_CC` | `HYPS_MINGW_CC` | `compile.mingw.CC`，默认 `x86_64-w64-mingw32-gcc` |
-| `BUILD_MINGW_CFLAGS` | `HYPS_MINGW_CFLAGS` | `compile.mingw.CFLAGS`，默认空数组 |
+| `compile.CC` | `HYPS_CC` > `CC` | `gcc` |
+| `compile.CFLAGS` | `HYPS_CFLAGS` > `CFLAGS` | `[]` |
+| `compile.mingw.CC` | `HYPS_MINGW_CC` | `x86_64-w64-mingw32-gcc` |
+| `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` | `[]` |
 
-四个 `compile.*` 配置项和选中的环境字符串都按 `args` 类型解析，例如 `compile.CC = "ccache gcc"` 或 `HYPS_CC='["ccache", "gcc"]'`。`BUILD_*` 是每次加载重新生成的内部数组，不能作为输入。
-
-显式空值覆盖低优先级来源，选中的来源格式错误时直接报错。环境来源的标量按空白分隔，数组使用配置的引号和转义规则，其中的模板按字面保留。含空格的参数应使用数组，如 `HYPS_CFLAGS='["-DNAME=hello world", "-O2"]'`。空编译器在构建时报错。
-
-MinGW 构建只接受 `HYPS_MINGW_CC`、`HYPS_MINGW_CFLAGS` 环境覆盖，不继承宿主的 `CC`、`CFLAGS`。
+配置值和环境变量都支持 `args` 写法，例如 `HYPS_CFLAGS='-DNAME="hello world" -O2'`。环境变量中的模板按字面传递。显式空值仍参与覆盖，选中的值格式错误或编译器为空时会报错。
 
 ToolSpec 的编译器结果也使用数组，执行、缓存指纹和编译数据库均保留完整编译器命令及参数。工具可在自己的 `toolspec.sh` 中设置 `TOOLSPEC_C_STANDARD`，未设置时沿用 `./init.sh --check` 显示的项目默认标准。
 

@@ -22,16 +22,22 @@ parse_array() {
     string="${string#"${string%%[![:space:]]*}"}"
     string="${string%"${string##*[![:space:]]}"}"
     case "$string" in
-        \[*\]) _parse_flat_array "${string:1:-1}" "$2" comma "${@:3}" ;;
-        \(*\)) _parse_flat_array "${string:1:-1}" "$2" space "${@:3}" ;;
+        \[*\]) _parse_comma_array "${string:1:-1}" "$2" "${@:3}" ;;
+        \(*\)) _parse_paren_words "${string:1:-1}" "$2" "${@:3}" ;;
         *) return 1 ;;
     esac
 }
 
-# 字符串按空白分隔，引号和反斜杠按字面保留
 split_args() {
-    local -n _split_args_out="$2"
-    IFS=$' \t\n' read -ra _split_args_out <<< "${1//$'\n'/ }"
+    case "$1" in
+        *[\"\']* | *\\[$' \t']*)
+            _parse_arg_words "$1" "$2" scalar "${@:3}"
+            ;;
+        *)
+            local -n _split_args_out="$2"
+            IFS=$' \t\n' read -r -a _split_args_out <<< "${1//$'\n'/ }"
+            ;;
+    esac
 }
 
 # 参数列表接受数组或按空白分隔的字符串
@@ -74,7 +80,7 @@ parse_json_array() {
     json="${json%"${json##*[![:space:]]}"}"
     # 必须以 [ 开头，] 结尾
     [[ "$json" == \[*\] ]] || return 1
-    _parse_flat_array "${json:1:-1}" "$2" comma
+    _parse_comma_array "${json:1:-1}" "$2"
 }
 
 parse_bash_array() {
@@ -84,13 +90,66 @@ parse_bash_array() {
     bash_array="${bash_array%"${bash_array##*[![:space:]]}"}"
     # 必须以 ( 开头，) 结尾
     [[ "$bash_array" == \(*\) ]] || return 1
-    _parse_flat_array "${bash_array:1:-1}" "$2" space
+    _parse_paren_words "${bash_array:1:-1}" "$2"
+}
+
+_parse_paren_words() {
+    case "$1" in
+        *[\"\']* | *\\[$' \t']*)
+            _parse_arg_words "$1" "$2" paren "${@:3}"
+            ;;
+        *[\[\]\(\)]*) return 1 ;;
+        *)
+            local -n _paren_words_out="$2"
+            IFS=' ' read -r -a _paren_words_out <<< "${1//[[:space:]]/ }"
+            ;;
+    esac
+}
+
+# 标量和圆括号共用分词，圆括号内的裸括号仍视为语法字符
+# 引号可与同一参数的其他内容拼接，引号外只转义空格、Tab 和引号
+_parse_arg_words() {
+    local _words_rest="$1" _words_mode="$3" _words_space=$' \t\n'
+    local -n _words_out="$2"
+    [[ "$_words_mode" != paren ]] || _words_space='[:space:]'
+
+    local -a _words_result=()
+    local _words_value _words_part
+    while [[ "$_words_rest" == *[!$_words_space]* ]]; do
+        #shellcheck disable=SC2295 # 分隔符按字符类展开
+        _words_rest="${_words_rest#"${_words_rest%%[!$_words_space]*}"}"
+        _words_value=""
+        while [[ -n "$_words_rest" && "$_words_rest" != [$_words_space]* ]]; do
+            case "$_words_rest" in
+                \"* | \'*)
+                    read_quoted_string "$_words_rest" _words_part _words_rest "${@:4}" || return $?
+                    ;;
+                \\[\"\'$' \t']*)
+                    _words_part="${_words_rest:1:1}"
+                    _words_rest="${_words_rest:2}"
+                    ;;
+                \\*)
+                    _words_part=\\
+                    _words_rest="${_words_rest:1}"
+                    ;;
+                *)
+                    #shellcheck disable=SC2295 # 分隔符按字符类展开
+                    _words_part="${_words_rest%%[\\\"\'$_words_space]*}"
+                    [[ "$_words_mode" != paren || "$_words_part" != *[\[\]\(\)]* ]] || return 1
+                    _words_rest="${_words_rest#"$_words_part"}"
+                    ;;
+            esac
+            _words_value+="$_words_part"
+        done
+        _words_result+=("$_words_value")
+    done
+    _words_out=("${_words_result[@]}")
 }
 
 # 只解析一维字符串数组，只有调用方显式提供回调时才展开模板
 # 完整解析成功后才替换输出，允许方括号数组的末尾逗号
-_parse_flat_array() {
-    local _arr_text="$1" _arr_mode="$3"
+_parse_comma_array() {
+    local _arr_text="$1"
     local -n _arr_out="$2"
     local -a _arr_result=()
     local _arr_elem="" _arr_state=start _arr_char _arr_trimmed _arr_suffix _arr_rest
@@ -102,18 +161,12 @@ _parse_flat_array() {
                 [[ "$_arr_state" == start ]] || return 1
                 _arr_rest="${_arr_text:_arr_i}"
                 _arr_status=0
-                read_quoted_string "$_arr_rest" _arr_elem _arr_suffix "${@:4}" || _arr_status=$?
+                read_quoted_string "$_arr_rest" _arr_elem _arr_suffix "${@:3}" || _arr_status=$?
                 [[ "$_arr_status" -eq 0 ]] || return "$_arr_status"
                 ((_arr_i += ${#_arr_rest} - ${#_arr_suffix} - 1))
                 _arr_state=closed
                 ;;
             ',')
-                if [[ "$_arr_mode" == space ]]; then
-                    [[ "$_arr_state" != closed ]] || return 1
-                    _arr_elem+=","
-                    _arr_state=plain
-                    continue
-                fi
                 # 结束当前元素
                 [[ "$_arr_state" != start ]] || return 1
                 if [[ "$_arr_state" == plain ]]; then
@@ -126,12 +179,7 @@ _parse_flat_array() {
                 _arr_state=start
                 ;;
             [[:space:]])
-                if [[ "$_arr_mode" == space && "$_arr_state" != start ]]; then
-                    # 空白字符作为元素分隔符
-                    _arr_result+=("$_arr_elem")
-                    _arr_elem=""
-                    _arr_state=start
-                elif [[ "$_arr_state" == plain ]]; then
+                if [[ "$_arr_state" == plain ]]; then
                     _arr_elem+="$_arr_char"
                 fi
                 ;;

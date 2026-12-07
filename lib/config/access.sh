@@ -266,7 +266,7 @@ config_read_array() {
         _config_schema_key "$1" _cfg_array_schema
         [[ "${CONFIG_SCHEMA[$_cfg_array_schema.type]:-}" == args ]] ||
             die 1 config "配置项 '$1' 不是数组 (${_cfg_array_result[source]})"
-        split_args "${_cfg_array_result[value]}" "$2"
+        split_args "${_cfg_array_result[value]}" "$2" "${_cfg_array_result[source]} 配置项 '$1'" || exit 1
     fi
 }
 

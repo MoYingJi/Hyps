@@ -32,13 +32,19 @@ feat_fs_detect_get_blkfs() {
         path_dirname "$path" path
     done
 
-    local source_dev
-    source_dev="$(findmnt -no SOURCE -T "$path")" || return 1
-    [ -n "$source_dev" ] || return 1
-    source_dev="${source_dev%%\[*}"   # /dev/sda1[/@] -> /dev/sda1
-    source_dev="${source_dev%%,*}"    # /dev/sda1,/dev/sdb1 -> /dev/sda1
-
-    lsblk -no FSTYPE "$source_dev" 2>/dev/null
+    local source_devs source_dev blkfs
+    source_devs="$(findmnt -no SOURCE -T "$path")" || return 1
+    [ -n "$source_devs" ] || return 1
+    while IFS= read -r source_dev; do
+        [ -n "$source_dev" ] || continue
+        source_dev="${source_dev%%\[*}"   # /dev/sda1[/@] -> /dev/sda1
+        source_dev="${source_dev%%,*}"    # /dev/sda1,/dev/sdb1 -> /dev/sda1
+        blkfs="$(lsblk -no FSTYPE "$source_dev" 2>/dev/null)" || continue
+        [ -n "$blkfs" ] || continue
+        printf '%s\n' "$blkfs"
+        return 0
+    done <<< "$source_devs"
+    return 1
 }
 
 # 代码默认严重度合并用户覆盖，得到最终动作: die / warn / ignore

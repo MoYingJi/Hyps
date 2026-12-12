@@ -269,10 +269,6 @@ feat_gpu_spoof_load_config() {
         feat_gpu_spoof_configure_dxvk
     fi
 
-    if ! config_is_true gamescope.enabled; then
-        log_warn gpu-spoof "gamescope 未启用：本层在 X11/XWayland 路径上会让游戏卡在 GfxDevice: creating device client，要么保留 gamescope，要么关掉伪装"
-    fi
-
     register_hook prepare feat_gpu_spoof_prepare
     identity="$name"
     if [[ -z "$identity" && -n "$vendor_id" ]]; then

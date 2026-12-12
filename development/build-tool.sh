@@ -1,0 +1,160 @@
+#!/usr/bin/bash
+
+# 按 ToolSpec 编译或检查单个工具
+#
+# 用法:
+#   development/build-tool.sh <工具名> [输出文件 [额外编译参数...]]
+#   development/build-tool.sh --all
+#
+#   <工具名>  tools/ 下的目录名
+#   输出文件  省略时只做语法检查，不产生文件；给出时编译到该路径
+#   额外编译参数  追加在 ToolSpec 的参数之后
+#   --all     依次语法检查 tools/ 下所有带 toolspec.sh 的工具
+#
+# 编译器与参数的取法和 gen-compile-db.sh 一致: 只读环境变量，不读取 Hyps 配置
+#   compile.CC 与 compile.CFLAGS             HYPS_CC > CC, HYPS_CFLAGS > CFLAGS
+#   compile.mingw.CC 与 compile.mingw.CFLAGS HYPS_MINGW_CC, HYPS_MINGW_CFLAGS
+# 未设置时使用默认值。基础参数固定为 -Wall -Wextra
+# 环境变量可以写成带引号的参数字符串或 Bash 数组，解析方式与运行时相同
+#
+# 与运行时的差别:
+#   - 不经过配置求值，所以不会应用 config.conf 里的 compile.* 设置
+#   - xwin-watch 的后端按 pkg-config 是否可用来选择，与运行时按配置选择可能不同
+# 本脚本只用于开发时检查，不写缓存目录
+#
+# 退出码: 参数错误 2，工具不存在或未声明输入 1，检查或编译失败 1
+# 不使用 set -u: read_env_args 靠 ${!name@a} 探测未设置的变量，与 set -u 不兼容
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+usage() {
+    sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+    echo "build-tool: $*" >&2
+    exit "${2:-1}"
+}
+
+[[ $# -ge 1 ]] || { usage >&2; exit 2; }
+
+#shellcheck source=../lib/utils/toolspec.sh
+source "$ROOT/lib/utils/toolspec.sh"
+#shellcheck source=../lib/utils/array.sh
+source "$ROOT/lib/utils/array.sh"
+
+# 从环境变量读取编译器与参数，没有任何环境变量已设置时保持 target 原有的默认值
+# 与 build_read_args 的规则相同: 取第一个已设置的环境变量，显式空值也算设置
+# shellcheck disable=SC2034  # 通过 nameref 写入调用方的数组
+read_build_args() {
+    local -n target="$1"
+    local source_name
+    local -a args=()
+    local status=0
+    shift
+
+    read_env_args args source_name "$@" || status=$?
+    case "$status" in
+        0) target=("${args[@]}") ;;
+        1) ;;
+        *) die "环境变量 '$source_name' 格式无效，请使用参数字符串或 Bash 数组" ;;
+    esac
+}
+
+# 四个数组通过 toolspec_resolve 的 nameref 读取
+# shellcheck disable=SC2034
+BUILD_CC=(gcc)
+read_build_args BUILD_CC HYPS_CC CC
+# shellcheck disable=SC2034
+BUILD_CFLAGS=(-Wall -Wextra)
+read_build_args BUILD_CFLAGS HYPS_CFLAGS CFLAGS
+# shellcheck disable=SC2034
+BUILD_MINGW_CC=(x86_64-w64-mingw32-gcc)
+read_build_args BUILD_MINGW_CC HYPS_MINGW_CC
+# shellcheck disable=SC2034
+BUILD_MINGW_CFLAGS=(-Wall -Wextra)
+read_build_args BUILD_MINGW_CFLAGS HYPS_MINGW_CFLAGS
+
+# 某工具可用的后端: 声明了依赖包的后端需要 pkg-config 能找到该包
+resolve_backends() {
+    BACKENDS=()
+    local backend
+    for backend in "${TOOLSPEC_BACKENDS[@]}"; do
+        toolspec_backend_available "$backend" && BACKENDS+=("$backend")
+    done
+}
+
+# 检查一个工具，输出解析结果供编译使用
+# check_tool <工具目录>
+check_tool() {
+    local dir="$1" file missing=()
+    local -a inputs=()
+
+    toolspec_load "$dir" || return 1
+    resolve_backends
+
+    local cc_name=BUILD_CC flags_name=BUILD_CFLAGS
+    [[ "$TOOLSPEC_TOOLCHAIN" == mingw ]] && cc_name=BUILD_MINGW_CC && flags_name=BUILD_MINGW_CFLAGS
+    toolspec_resolve "$cc_name" "$flags_name" "${BACKENDS[@]}" || return 1
+
+    # 指纹会把缺失的输入当成空内容，所以这里单独确认每个输入都存在
+    inputs=("${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_DEPS[@]/#/$dir/}")
+    for file in "${inputs[@]}"; do
+        [[ -f "$file" ]] || missing+=("$file")
+    done
+    (( ${#missing[@]} == 0 )) || {
+        printf 'build-tool: %s 声明的输入不存在:\n' "$TOOLSPEC_NAME" >&2
+        printf '  %s\n' "${missing[@]}" >&2
+        return 1
+    }
+}
+
+# syntax_only <工具目录>
+syntax_only() {
+    local dir="$1" src status=0
+    check_tool "$dir" || return 1
+    for src in "${TOOLSPEC_RESULT_SOURCES[@]}"; do
+        "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" -fsyntax-only "$src" || status=1
+    done
+    return "$status"
+}
+
+# build <工具目录> <输出文件> [额外编译参数...]
+build() {
+    local dir="$1" output="$2"
+    shift 2
+    check_tool "$dir" || return 1
+    mkdir -p -- "$(dirname -- "$output")" || return 1
+    "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" \
+        "${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_RESULT_LIBS[@]}" "$@" -o "$output"
+}
+
+if [[ "$1" == --all ]]; then
+    [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    status=0
+    for spec in "$ROOT"/tools/*/toolspec.sh; do
+        dir="${spec%/toolspec.sh}"
+        if output="$(syntax_only "$dir" 2>&1)"; then
+            echo "通过  ${dir#"$ROOT/"}"
+        else
+            echo "失败  ${dir#"$ROOT/"}"
+            printf '%s\n' "$output" | sed 's/^/      /'
+            status=1
+        fi
+    done
+    exit "$status"
+fi
+
+TOOL="$ROOT/tools/$1"
+[[ -d "$TOOL" && -f "$TOOL/toolspec.sh" ]] || die "工具不存在或没有 toolspec.sh: $1" 1
+shift
+
+if [[ $# -eq 0 ]]; then
+    syntax_only "$TOOL"
+    exit $?
+fi
+
+OUTPUT="$1"
+shift
+
+build "$TOOL" "$OUTPUT" "$@"

@@ -1,0 +1,16 @@
+#!/hint/bash
+# shellcheck disable=SC2034 # 由 lib/utils/toolspec.sh 读取
+
+# mempin: 把另一个进程内存里的一个值钉在目标值上的工具 (见 mempin.c 头部注释)
+# 每个 profile 描述一个游戏的进程名和地址定位方式
+
+TOOLSPEC_SOURCES=(
+    mempin.c
+    proc.c
+    scan.c
+    profiles.c
+    profiles/genshin_fps.c
+    profiles/planet_fps.c
+)
+TOOLSPEC_INCLUDES=(.)
+TOOLSPEC_DEPS=(proc.h scan.h profile.h profiles/all.h)

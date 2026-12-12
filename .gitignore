@@ -44,9 +44,10 @@ compile_commands.json
 !/tools/fpsunlock/unlocker.c
 !/tools/genshin-d3d12/patch-unitypy.py
 !/tools/genshin-d3d12/patch-bytes.py
-!/tools/gryph-surrogate/gryph-surrogate.c
 !/tools/gpu-spoof/*.c
-!/tools/xwin-watch/*.c
-!/tools/xwin-watch/*.h
+!/tools/gryph-surrogate/gryph-surrogate.c
+!/tools/mempin/*.[ch]
+!/tools/mempin/profiles/
+!/tools/xwin-watch/*.[ch]
 !/tools/xwin-watch/protocols/
 !/tools/xwin-watch/generated/

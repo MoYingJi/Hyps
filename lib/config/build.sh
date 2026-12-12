@@ -16,10 +16,11 @@ source "$SCRIPT_DIR/utils/string.sh"
 #shellcheck source=../utils/array.sh
 source "$SCRIPT_DIR/utils/array.sh"
 
-config_declare compile.CC args --default gcc
-config_declare compile.CFLAGS args --default '[]'
-config_declare compile.mingw.CC args --default x86_64-w64-mingw32-gcc
-config_declare compile.mingw.CFLAGS args --default '[]'
+# 编译器属于机器，不属于游戏: 同一份工具产物被多个游戏共用，按游戏配置会导致同一工具因游戏而异
+config_declare compile.CC args --in global --default gcc
+config_declare compile.CFLAGS args --in global --default '[]'
+config_declare compile.mingw.CC args --in global --default x86_64-w64-mingw32-gcc
+config_declare compile.mingw.CFLAGS args --in global --default '[]'
 
 build_load_config() {
     build_read_args compile.CC BUILD_CC HYPS_CC CC || return $?

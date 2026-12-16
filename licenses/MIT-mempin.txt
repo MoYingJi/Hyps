@@ -1,6 +1,8 @@
 MIT License
 
 Copyright (c) 2023 mkrsym1 <mkrsym1@gmail.com>
+Copyright (c) 2025 Rukkhadevata123
+Copyright (c) 2026 re-zero001
 Copyright (c) 2026 MoYingJi
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

@@ -1,6 +1,8 @@
 // 基于 everything411 的 unlocker.c 修改
 // https://github.com/everything411/fpsunlock
 // 本修改版尊重并继承原项目许可证，按 MIT 许可，见项目的 licenses/MIT-fpsunlock.txt
+// 特征码取自 hutao-minhook-ng 的签名表，7.3.0 游戏更新后原「mov ecx, 60; call」特征码失效
+// https://github.com/Rukkhadevata123/hutao-minhook-ng
 
 // unlocker.c - 为 Linux 原生环境重构的 FPS 解锁工具
 //
@@ -414,7 +416,14 @@ static uintptr_t find_fps_var_address(const pid_t pid) {
     uint8_t *setter_call = nullptr;
     uintptr_t fps_var_addr = 0;     // 默认返回 0 表示失败
 
-    static constexpr int16_t pattern[] = { 0xB9, 0x3C, 0x00, 0x00, 0x00, 0xE8, ANY_, ANY_, ANY_, ANY_, 0x80 };
+    // SetFrameCount 调用点特征码，取自 hutao-minhook-ng 的签名表
+    // call SetFrameCount; call ...; cmp eax, 0x1f; setl ...; mov rax, ...
+    // 沿特征码开头的 call 继续跟踪，目标函数以 mov [rip+disp], ecx 写入帧率变量
+    static constexpr int16_t pattern[] = {
+        0xE8, ANY_, ANY_, ANY_, ANY_, 0xE8, ANY_, ANY_, ANY_, ANY_,
+        0x83, 0xF8, 0x1F, 0x0F, 0x9C, 0x05, ANY_, ANY_, ANY_, ANY_,
+        0x48, 0x8B, 0x05,
+    };
     static constexpr size_t pattern_len = sizeof(pattern)/sizeof(pattern[0]);
 
     snprintf(maps_path, sizeof(maps_path), "/proc/%d/maps", pid);
@@ -460,7 +469,8 @@ static uintptr_t find_fps_var_address(const pid_t pid) {
     }
 
     uint8_t instr_bytes[7];
-    uint8_t *current_addr = setter_call + 5;
+    // 特征码以 call 开头，直接从这条 call 开始跟踪
+    uint8_t *current_addr = setter_call;
     for (int i = 0; i < 5; ++i) { // 限制追踪深度，避免无限循环
         if (!read_process_memory(pid, (uintptr_t)current_addr, instr_bytes, sizeof(instr_bytes))) {
             goto out_cleanup;

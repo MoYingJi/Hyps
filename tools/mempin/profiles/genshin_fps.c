@@ -1,10 +1,13 @@
 // 原神帧率 profile
 //
-// 定位算法与特征码来自 https://github.com/everything411/fpsunlock
+// 定位算法来自 https://github.com/everything411/fpsunlock
+// 特征码取自 hutao-minhook-ng 的签名表，7.3.0 游戏更新后原「mov ecx, 60; call」特征码失效
+// https://github.com/Rukkhadevata123/hutao-minhook-ng
 //
 // 步骤:
-//   1. 在游戏主模块的可执行段里找「mov ecx, 60; call」开头的特征码
-//   2. 沿 call 链前进，直到不是跳转指令
+//   1. 在游戏主模块的可执行段里找 SetFrameCount 调用点的特征码
+//      它形如 call SetFrameCount; call ...; cmp eax, 0x1f; setl ...; mov rax, ...
+//   2. 从特征码开头的 call 沿 call/jmp 链前进，直到不是跳转指令
 //   3. 链尾应是 mov [rip+disp], ecx，它写入的变量就是帧率上限
 // 特征码里的 call 位移是通配符，所以不依赖调用目标的布局
 
@@ -19,9 +22,13 @@
 // 目标进程名，同时是进程白名单
 static const char *const PROCS[] = {"YuanShen.exe", "GenshinImpact.exe", nullptr};
 
-// mov ecx, 60; call rel32; 下一条指令以 80 开头
-static constexpr int16_t SETTER_PATTERN[] = {0xB9, 0x3C, 0x00, 0x00, 0x00, 0xE8,
-                                         SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY, 0x80};
+// SetFrameCount 调用点: call; call; cmp eax, 0x1f; setl byte [rip+disp], al; mov rax, [rip+disp]
+static constexpr int16_t SETTER_PATTERN[] = {
+    0xE8, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY,
+    0xE8, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY,
+    0x83, 0xF8, 0x1F, 0x0F, 0x9C, 0x05, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY,
+    0x48, 0x8B, 0x05,
+};
 static constexpr size_t SETTER_PATTERN_LEN = sizeof(SETTER_PATTERN) / sizeof(SETTER_PATTERN[0]);
 
 // 最多追踪的跳转次数，避免指令恰好都是跳转时无限循环
@@ -63,8 +70,8 @@ static uintptr_t locate(const proc_t *proc, bool debug, locate_status_t *status,
     }
     if (debug) fprintf(stderr, "[debug] 特征码 @0x%lx，跟踪 call 链\n", (unsigned long)setter);
 
-    // 沿 call 链前进到真正写入帧率的函数
-    const uintptr_t target = scan_follow_jumps(proc, setter + 5, MAX_HOPS);
+    // 从特征码的 call 开始跟踪到真正写入帧率的函数
+    const uintptr_t target = scan_follow_jumps(proc, setter, MAX_HOPS);
     if (target == 0) {
         snprintf(err, err_len, "call 链超过 %d 层仍未结束", MAX_HOPS);
         return 0;

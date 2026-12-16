@@ -7,9 +7,9 @@
 #   development/build-tool.sh --all
 #
 #   <工具名>  tools/ 下的目录名
-#   输出文件  省略时只做语法检查，不产生文件；给出时编译到该路径
+#   输出文件  省略时检查编译和链接，支持时启用 -fanalyzer，不保留产物；给出时编译到该路径
 #   额外编译参数  追加在 ToolSpec 的参数之后
-#   --all     依次语法检查 tools/ 下所有带 toolspec.sh 的工具
+#   --all     依次检查 tools/ 下所有带 toolspec.sh 的工具
 #
 # 编译器与参数的取法和 gen-compile-db.sh 一致: 只读环境变量，不读取 Hyps 配置
 #   compile.CC 与 compile.CFLAGS             HYPS_CC > CC, HYPS_CFLAGS > CFLAGS
@@ -109,38 +109,53 @@ check_tool() {
     }
 }
 
-# syntax_only <工具目录>
-syntax_only() {
-    local dir="$1" src status=0
-    check_tool "$dir" || return 1
-    for src in "${TOOLSPEC_RESULT_SOURCES[@]}"; do
-        "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" -fsyntax-only "$src" || status=1
-    done
-    return "$status"
+# MinGW 链接器需要可寻址的输出文件
+# 一次检查共用一个临时目录
+prepare_checks() {
+    check_dir="$(mktemp -d)" || exit 1
+    trap 'rm -rf -- "$check_dir"' EXIT
 }
 
-# build <工具目录> <输出文件> [额外编译参数...]
+# 每个工具链的编译器命令在脚本启动时已固定
+declare -A analyzer_support=()
 build() {
-    local dir="$1" output="$2"
-    shift 2
+    local dir="$1" output="${2-}"
+    shift
     check_tool "$dir" || return 1
-    mkdir -p -- "$(dirname -- "$output")" || return 1
+    if (( $# )); then
+        shift
+        mkdir -p -- "$(dirname -- "$output")" || return 1
+    else
+        output="$check_dir/check.exe"
+        if [[ ! -v analyzer_support[$TOOLSPEC_TOOLCHAIN] ]]; then
+            if "${TOOLSPEC_RESULT_CC[@]}" -Werror -fanalyzer -x c -c - -o /dev/null \
+                <<< 'int main(void) { return 0; }' >/dev/null 2>&1; then
+                analyzer_support[$TOOLSPEC_TOOLCHAIN]=yes
+            else
+                analyzer_support[$TOOLSPEC_TOOLCHAIN]=no
+            fi
+        fi
+        if [[ ${analyzer_support[$TOOLSPEC_TOOLCHAIN]} == yes ]]; then
+            set -- -fanalyzer
+        fi
+    fi
     "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" \
         "${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_RESULT_LIBS[@]}" "$@" -o "$output"
 }
 
 if [[ "$1" == --all ]]; then
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    prepare_checks
     status=0
     for spec in "$ROOT"/tools/*/toolspec.sh; do
         dir="${spec%/toolspec.sh}"
-        if output="$(syntax_only "$dir" 2>&1)"; then
+        if build "$dir" >"$check_dir/log" 2>&1; then
             echo "通过  ${dir#"$ROOT/"}"
         else
             echo "失败  ${dir#"$ROOT/"}"
-            printf '%s\n' "$output" | sed 's/^/      /'
             status=1
         fi
+        sed 's/^/      /' "$check_dir/log"
     done
     exit "$status"
 fi
@@ -150,11 +165,6 @@ TOOL="$ROOT/tools/$1"
 shift
 
 if [[ $# -eq 0 ]]; then
-    syntax_only "$TOOL"
-    exit $?
+    prepare_checks
 fi
-
-OUTPUT="$1"
-shift
-
-build "$TOOL" "$OUTPUT" "$@"
+build "$TOOL" "$@"

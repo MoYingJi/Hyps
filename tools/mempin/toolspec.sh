@@ -13,4 +13,4 @@ TOOLSPEC_SOURCES=(
     profiles/planet_fps.c
 )
 TOOLSPEC_INCLUDES=(.)
-TOOLSPEC_DEPS=(proc.h scan.h profile.h profiles/all.h)
+TOOLSPEC_DEPS=(common.h proc.h scan.h profile.h profiles/all.h)

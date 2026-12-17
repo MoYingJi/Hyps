@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../common.h"
 #include "../profile.h"
 #include "../proc.h"
 #include "../scan.h"
@@ -23,11 +24,11 @@ static const char *const PROCS[] = {"PetitPlanet.exe", nullptr};
 
 // 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
 static constexpr int16_t SETTER_PATTERN[] = {0x89, 0x0D, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY, 0xC3};
-static constexpr size_t SETTER_PATTERN_LEN = sizeof(SETTER_PATTERN) / sizeof(SETTER_PATTERN[0]);
+static constexpr size_t SETTER_PATTERN_LEN = ARRAY_LEN(SETTER_PATTERN);
 
 // 读取 targetFrameRate 的指令: mov eax, [rip+disp]; ret
 static constexpr int16_t GETTER_PATTERN[] = {0x8B, 0x05, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY, 0xC3};
-static constexpr size_t GETTER_PATTERN_LEN = sizeof(GETTER_PATTERN) / sizeof(GETTER_PATTERN[0]);
+static constexpr size_t GETTER_PATTERN_LEN = ARRAY_LEN(GETTER_PATTERN);
 
 // 设置访问器与读取访问器之间的最大距离
 static constexpr uintptr_t MAX_ACCESSOR_DISTANCE = 32;
@@ -87,7 +88,7 @@ static uintptr_t locate(const proc_t *proc, bool debug, locate_status_t *status,
         return 0;
     }
     candidates_t candidates = {};
-    for (size_t index = 0; index < sizeof(KNOWN_BUILDS) / sizeof(KNOWN_BUILDS[0]); ++index) {
+    for (size_t index = 0; index < ARRAY_LEN(KNOWN_BUILDS); ++index) {
         const known_build_t *build = &KNOWN_BUILDS[index];
         if (build->timestamp == module.timestamp && build->size_of_image == module.end - module.start) {
             candidates.known = module.start + build->variable_rva;

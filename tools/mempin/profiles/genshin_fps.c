@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../common.h"
 #include "../profile.h"
 #include "../proc.h"
 #include "../scan.h"
@@ -29,7 +30,6 @@ static constexpr int16_t SETTER_PATTERN[] = {
     0x83, 0xF8, 0x1F, 0x0F, 0x9C, 0x05, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY,
     0x48, 0x8B, 0x05,
 };
-static constexpr size_t SETTER_PATTERN_LEN = sizeof(SETTER_PATTERN) / sizeof(SETTER_PATTERN[0]);
 
 // 最多追踪的跳转次数，避免指令恰好都是跳转时无限循环
 static constexpr int MAX_HOPS = 5;
@@ -60,7 +60,7 @@ static uintptr_t locate(const proc_t *proc, bool debug, locate_status_t *status,
                        (unsigned long)module.start, (unsigned long)module.end);
 
     uintptr_t setter = 0;
-    if (!scan_module(proc, &module, SETTER_PATTERN, SETTER_PATTERN_LEN, unique_setter, &setter)) {
+    if (!scan_module(proc, &module, SETTER_PATTERN, ARRAY_LEN(SETTER_PATTERN), unique_setter, &setter)) {
         snprintf(err, err_len, "主模块扫描不完整或帧率设置函数的特征码不唯一");
         return 0;
     }

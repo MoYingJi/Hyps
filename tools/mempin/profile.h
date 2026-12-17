@@ -6,27 +6,22 @@
 // 新增 profile 时在 profiles/ 下新增文件，实现一个 profile_t 并登记到 profiles/all.h
 // 定位逻辑优先用 scan.h 的原语拼装，原语不够时再在 profile 文件里写
 
-#include <stdint.h>
+#include "locate.h"
 
-#include "proc.h"
-
-// 定位依据的来源
-// STRUCTURAL/BUILD_TABLE 只表示按什么依据找到地址，不代表可信度高低
-typedef enum {
-    LOCATE_STRUCTURAL = 0,  // 仅凭运行时结构证据唯一确定，未依赖版本或构建表
-    LOCATE_BUILD_TABLE,     // 结构证据不唯一，靠 PE 构建身份查已知构建表消歧
-    LOCATE_FAILED,          // 未能定位
-} locate_status_t;
-
-typedef struct {
+typedef struct profile {
     const char *name;   // 用户可见的名称，如 "genshin-fps"
     const char *desc;   // 一句话说明，用于 --list
     // 目标进程的可执行文件名列表，以 nullptr 结束
     // 既是查找 PID 的依据，也是进程白名单
     const char *const *procs;
-    // 解析目标地址。status 表示定位依据的来源，失败时返回 0 并把原因写入 err
-    // debug 为真时把定位/扫描细节写到 stderr
-    uintptr_t (*locate)(const proc_t *proc, bool debug, locate_status_t *status, char *err, size_t err_len);
+    const strategy_t *strategies;
+    size_t strategy_count;
+    const char *module;  // 留空时按 procs 查找主模块
+    // 可选的构建表只用于核对和消歧，不能替代结构匹配
+    // 未知构建返回 0
+    uintptr_t (*known_address)(const module_t *module);
+    bool (*valid_value)(int32_t value);  // 可选的最终值校验
 } profile_t;
 
 const profile_t *profile_find(const char *name);
+const strategy_t *profile_strategy(const profile_t *profile, const char *id);

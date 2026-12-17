@@ -4,77 +4,85 @@
 
 #include "scan.h"
 
+#include <string.h>
+
 // 每次 process_vm_readv 读取的块大小
-static constexpr size_t CHUNK_SIZE = 4096;
+static constexpr size_t CHUNK_SIZE = 64 * 1024;
 
 bool scan_matches(const uint8_t *buf, const int16_t *pattern, size_t len) {
     for (size_t index = 0; index < len; ++index) {
-        if (pattern[index] != SCAN_ANY && pattern[index] != buf[index]) return false;
+        if (pattern[index] != WILD && pattern[index] != buf[index]) return false;
     }
     return true;
 }
 
-// 在 [start, end) 内分块扫描，每次匹配调用 on_hit
+// 非末块只处理前 step 个起点，重叠区留给下一块，避免短特征重复命中
 static bool scan_range(const proc_t *proc, uintptr_t start, uintptr_t end,
-                       const int16_t *pattern, size_t len, scan_hit_fn on_hit, void *user) {
+                       const scan_job_t *jobs, size_t count, size_t longest) {
     uint8_t buf[CHUNK_SIZE];
-    // 相邻两块之间保留 len - 1 字节的重叠，跨块的匹配才不会漏掉
-    const size_t step = sizeof(buf) - (len - 1);
-    uintptr_t offset = 0;
-    const uintptr_t remaining = end - start;
-
-    while (offset < remaining) {
-        // 读取范围不越过 end，映射末尾不会读到相邻的映射
-        const size_t want = remaining - offset < sizeof(buf) ? (size_t)(remaining - offset) : sizeof(buf);
-        const bool is_last = offset + want >= remaining;
-        if (!proc_read(proc, start + offset, buf, want)) return false;
-        for (size_t index = 0; index + len <= want; ++index) {
-            if (!scan_matches(buf + index, pattern, len)) continue;
-            if (!on_hit(proc, start, start + offset + index, user)) return false;
+    const size_t step = sizeof(buf) - longest + 1;
+    for (uintptr_t pos = start; pos < end; pos += step) {
+        const size_t size = end - pos < sizeof(buf) ? end - pos : sizeof(buf);
+        const bool last = size == end - pos;
+        if (!proc_read(proc, pos, buf, size)) return false;
+        for (size_t i = 0; i < count; ++i) {
+            const scan_job_t *job = &jobs[i];
+            if (size < job->len) continue;
+            const size_t limit = last ? size - job->len + 1 : step;
+            const int byte = job->pattern[job->anchor];
+            size_t offset = 0;
+            while (offset < limit) {
+                if (byte != WILD) {
+                    const uint8_t *hit = memchr(buf + offset + job->anchor, byte, limit - offset);
+                    if (!hit) break;
+                    offset = (size_t)(hit - buf) - job->anchor;
+                }
+                if (scan_matches(buf + offset, job->pattern, job->len) &&
+                    !job->on_hit(proc, start, pos + offset, job->user)) return false;
+                ++offset;
+            }
         }
+        if (last) break;
+    }
+    return true;
+}
 
-        if (is_last) break;
-        offset += step;
+bool scan_module_many(const proc_t *proc, const module_t *module, const scan_job_t *jobs, size_t count) {
+    size_t longest = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (jobs[i].anchor >= jobs[i].len || jobs[i].len > CHUNK_SIZE) return false;
+        if (jobs[i].len > longest) longest = jobs[i].len;
+    }
+    if (!longest) return false;
+    const mapping_t *mappings;
+    const int n = proc_mappings(proc, &mappings);
+    if (n < 0) return false;
+    for (int index = 0; index < n; ++index) {
+        const mapping_t *mapping = &mappings[index];
+        if (mapping->start < module->start || mapping->start >= module->end || mapping->perms[2] != 'x') continue;
+        const uintptr_t end = mapping->end < module->end ? mapping->end : module->end;
+        if (!scan_range(proc, mapping->start, end, jobs, count, longest)) return false;
     }
     return true;
 }
 
 bool scan_module(const proc_t *proc, const module_t *module, const int16_t *pattern, size_t len,
                  scan_hit_fn on_hit, void *user) {
-    if (len == 0 || len > CHUNK_SIZE) return false;
-    const mapping_t *mappings;
-    const int count = proc_mappings(proc, &mappings);
-    if (count < 0) return false;
-    for (int index = 0; index < count; ++index) {
-        const mapping_t *mapping = &mappings[index];
-        if (mapping->start < module->start || mapping->start >= module->end || mapping->perms[2] != 'x') continue;
-        const uintptr_t end = mapping->end < module->end ? mapping->end : module->end;
-        if (!scan_range(proc, mapping->start, end, pattern, len, on_hit, user)) return false;
-    }
-    return true;
+    const scan_job_t job = {.pattern = pattern, .len = len, .on_hit = on_hit, .user = user};
+    return scan_module_many(proc, module, &job, 1);
 }
 
-bool scan_rel_jump_target(const proc_t *proc, uintptr_t addr, uintptr_t *target) {
-    // E8 是 call，E9 是 jmp，后面跟 4 字节相对位移
-    uint8_t op;
-    if (!proc_read(proc, addr, &op, 1)) return false;
-    if (op != 0xE8 && op != 0xE9) return false;
-    int32_t disp;
-    if (!proc_read(proc, addr + 1, &disp, sizeof(disp))) return false;
-    *target = (uintptr_t)((intptr_t)addr + 5 + disp);
-    return true;
-}
-
-uintptr_t scan_follow_jumps(const proc_t *proc, uintptr_t addr, int max_hops) {
-    uintptr_t current = addr;
-
-    for (int i = 0; i < max_hops; ++i) {
-        uintptr_t next;
-        // 不是跳转指令时说明已经到达目标位置
-        if (!scan_rel_jump_target(proc, current, &next)) return current;
-        current = next;
+scan_chain_status_t scan_follow_jumps(const proc_t *proc, uintptr_t addr, unsigned max_hops, uintptr_t *tail) {
+    for (unsigned hops = 0;; ++hops) {
+        uint8_t op;
+        if (!proc_read(proc, addr, &op, sizeof(op))) return SCAN_CHAIN_IO;
+        if (op != 0xE8 && op != 0xE9) {
+            *tail = addr;
+            return SCAN_CHAIN_OK;
+        }
+        if (hops == max_hops) return SCAN_CHAIN_LIMIT;
+        if (!scan_rip_operand(proc, addr, 5, &addr)) return SCAN_CHAIN_IO;
     }
-    return 0;
 }
 
 bool scan_rip_operand(const proc_t *proc, uintptr_t addr, size_t inst_len, uintptr_t *operand) {

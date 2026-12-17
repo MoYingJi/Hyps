@@ -6,14 +6,14 @@
 // 以 MIT 许可分发，见 licenses/MIT-mempin.txt
 //
 // 编译:
-//   gcc -o mempin mempin.c proc.c scan.c profiles.c profiles/*.c -std=gnu23 -Wall -Wextra -I.
+//   gcc -o mempin mempin.c proc.c scan.c locate.c profiles.c profiles/*.c -std=gnu23 -Wall -Wextra -I.
 //
 // 无需 sudo 运行 (仅需设置一次):
 //   sudo setcap cap_sys_ptrace+ep ./mempin
 //
 // 用法:
 //   mempin --list
-//   mempin <profile> [--pid PID] [--interval MS] [--fifo PATH | --dry-run] [--verbose] [--debug] [--] [值]
+//   mempin <profile> [--strategy ID] [--pid PID] [--interval MS] [--fifo PATH | --dry-run] [--verbose] [--debug] [--] [值]
 //
 // 省略 PID 时按 profile 声明的进程名查找
 // --dry-run 始终只读；省略值时初始只读，可通过 FIFO 设置目标值
@@ -52,6 +52,7 @@ typedef enum {
 
 typedef struct {
     const profile_t *profile;
+    const strategy_t *strategy;
     pid_t pid;
     int32_t target;
     bool has_target;
@@ -88,12 +89,17 @@ static void print_profiles() {
             printf("%s%s", j > 0 ? ", " : "", p->procs[j]);
         }
         printf(")\n");
+        for (size_t j = 0; j < p->strategy_count; ++j) {
+            printf("      %s\n", p->strategies[j].id);
+        }
     }
 }
 
 static void print_usage(const char *program) {
-    fprintf(stderr, "用法: %s <profile> [--pid PID] [--interval MS] [--fifo PATH | --dry-run] [--verbose] [--debug] [--] [值]\n",
+    fprintf(stderr, "用法: %s <profile> [--strategy ID] [--pid PID] [--interval MS] [--fifo PATH | --dry-run] [--verbose] [--debug] [--] [值]\n",
             program);
+    fprintf(stderr, "默认同时扫描全部策略，取非空候选集的交集，必要时用已知构建表消歧。\n");
+    fprintf(stderr, "      --strategy ID  仅使用指定策略，跳过其他策略的交叉验证，ID 见 --list\n");
     fprintf(stderr, "      --pid PID     目标进程，省略时按 profile 的进程名查找\n");
     fprintf(stderr, "      --interval    轮询间隔 (毫秒)，0 表示只执行一次，默认 5000\n");
     fprintf(stderr, "      --fifo PATH   每行一个整数开始或更新写入，空行切回只读\n");
@@ -122,8 +128,10 @@ static bool parse_int(const char *text, int32_t minimum, int32_t *value) {
 static bool parse_options(int argc, char **argv, options_t *opts) {
     const char *interval_text = nullptr;
     const char *pid_text = nullptr;
+    const char *strategy_id = nullptr;
     bool dry_run = false;
     static const struct option long_options[] = {
+        {"strategy", required_argument, nullptr, 's'},
         {"pid", required_argument, nullptr, 'p'},
         {"interval", required_argument, nullptr, 'i'},
         {"fifo", required_argument, nullptr, 'f'},
@@ -137,9 +145,10 @@ static bool parse_options(int argc, char **argv, options_t *opts) {
     memset(opts, 0, sizeof(*opts));
     // 不使用 + 前缀: 允许选项出现在 profile 之后，getopt 会把选项排到非选项参数前面
     int opt;
-    while ((opt = getopt_long(argc, argv, "p:i:f:vdLDh", long_options, nullptr)) != -1) {
+    while ((opt = getopt_long(argc, argv, "s:p:i:f:vdLDh", long_options, nullptr)) != -1) {
         const char **slot;
         switch (opt) {
+            case 's': slot = &strategy_id; break;
             case 'p': slot = &pid_text; break;
             case 'i': slot = &interval_text; break;
             case 'f': slot = &opts->fifo_path; break;
@@ -179,6 +188,13 @@ static bool parse_options(int argc, char **argv, options_t *opts) {
         fprintf(stderr, "错误: 未知的 profile: %s\n", argv[optind]);
         print_profiles();
         return false;
+    }
+    if (strategy_id) {
+        opts->strategy = profile_strategy(opts->profile, strategy_id);
+        if (!opts->strategy) {
+            fprintf(stderr, "错误: %s 没有策略 %s，可用策略见 --list\n", opts->profile->name, strategy_id);
+            return false;
+        }
     }
     opts->has_target = !dry_run && argc - optind == 2;
     if (opts->has_target && !parse_int(argv[optind + 1], INT32_MIN, &opts->target)) {
@@ -494,7 +510,13 @@ int main(int argc, char **argv) {
 
     locate_status_t status = LOCATE_FAILED;
     char err[ERR_LEN] = "";
-    uintptr_t addr = profile->locate(proc, opts.debug, &status, err, sizeof(err));
+    struct timespec begin, end;
+    const bool timed = opts.debug && clock_gettime(CLOCK_MONOTONIC, &begin) == 0;
+    uintptr_t addr = profile_locate(profile, opts.strategy, proc, opts.debug, &status, err, sizeof(err));
+    if (timed && clock_gettime(CLOCK_MONOTONIC, &end) == 0) {
+        const double ms = (end.tv_sec - begin.tv_sec) * 1000.0 + (end.tv_nsec - begin.tv_nsec) / 1e6;
+        fprintf(stderr, "[debug] 定位耗时 %.2f ms\n", ms);
+    }
     if (addr == 0) {
         fprintf(stderr, "错误: 无法定位目标值: %s\n", err);
         proc_close(proc);

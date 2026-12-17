@@ -1,18 +1,8 @@
-// 星布谷地帧率 profile
-//
-// 游戏是 Unity (IL2CPP)，帧率上限保存在 UnityPlayer.dll 的 Application.targetFrameRate 变量中
-// 改变它的函数只有一条 mov [rip+disp], ecx; ret，这是 Unity 对这个属性的设置访问器
-//
-// 定位分两级，先松后紧:
-//   1. 结构校验: 在 UnityPlayer.dll 的可执行段里找设置访问器
-//      设置访问器前面 32 字节内有读取访问器 mov eax, [rip+disp]; ret，两者指向同一个变量
-//      全模块只有一个这样的配对时直接采信，不依赖版本
-//   2. 已知构建表: 上面得到多个候选时，按 UnityPlayer.dll 的构建身份查表取出变量地址
-//      查到的地址同样要满足上面的配对关系才采信
-// 两级都不满足时定位失败
+// 星布谷地帧率
+// UnityPlayer.dll 中的 Application.targetFrameRate
+// 构建表仅用于核对和消歧
 
 #include <stdint.h>
-#include <stdio.h>
 
 #include "../common.h"
 #include "../profile.h"
@@ -23,15 +13,48 @@
 static const char *const PROCS[] = {"PetitPlanet.exe", nullptr};
 
 // 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
-static constexpr int16_t SETTER_PATTERN[] = {0x89, 0x0D, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY, 0xC3};
+static constexpr int16_t SETTER_PATTERN[] = {0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3};
 static constexpr size_t SETTER_PATTERN_LEN = ARRAY_LEN(SETTER_PATTERN);
 
 // 读取 targetFrameRate 的指令: mov eax, [rip+disp]; ret
-static constexpr int16_t GETTER_PATTERN[] = {0x8B, 0x05, SCAN_ANY, SCAN_ANY, SCAN_ANY, SCAN_ANY, 0xC3};
+static constexpr int16_t GETTER_PATTERN[] = {0x8B, 0x05, WILD, WILD, WILD, WILD, 0xC3};
 static constexpr size_t GETTER_PATTERN_LEN = ARRAY_LEN(GETTER_PATTERN);
 
 // 设置访问器与读取访问器之间的最大距离
 static constexpr uintptr_t MAX_ACCESSOR_DISTANCE = 32;
+
+// 同一函数的两条分支加载同一整数，将其转为浮点数并与零、另一上限比较
+// 两次 movd 都有独立的 RIP 位移，不能直接比较位移字节
+static constexpr int16_t LIMIT_PATTERN[] = {
+    0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
+    0x0F, 0x5B, 0xC0,
+    0x0F, 0x2F, 0xC6,
+    0x76, WILD,
+    0x0F, 0x2F, 0xC8,
+    0x77, WILD,
+    0x0F, 0x28, 0xC1,
+    0xEB, WILD,
+    0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
+    0x0F, 0x5B, 0xC0,
+    0x0F, 0x2F, 0xF0,
+};
+
+// mov eax,[rip+disp] 加载帧率
+// 中间的统计代码不修改 eax，随后判断正值并计算 1.0f / fps
+static constexpr int16_t INTERVAL_PATTERN[] = {
+    0x8B, 0x05, WILD, WILD, WILD, WILD,
+    0x0F, 0x5B, 0xC9,
+    0xF3, 0x0F, 0x59, 0x0D, WILD, WILD, WILD, WILD,
+    0xF3, 0x0F, 0x58, 0xC8,
+    0xF3, 0x0F, 0x11, 0x4B, WILD,
+    0x85, 0xC0,
+    0x7E, WILD,
+    0xF3, 0x0F, 0x10, 0x0D, WILD, WILD, WILD, WILD,
+    0x66, 0x0F, 0x6E, 0xC0,
+    0x0F, 0x5B, 0xC0,
+    0xF3, 0x0F, 0x5E, 0xC8,
+    0x0F, 0x2F, 0xE1,
+};
 
 // 已知构建表: 按 UnityPlayer.dll 的 PE 头字段记录 targetFrameRate 的 RVA
 typedef struct {
@@ -52,99 +75,77 @@ static bool plausible(int32_t value) {
     return value == -1 || (uint32_t)value < 1024u;
 }
 
-typedef struct {
-    uintptr_t known;
-    uintptr_t first;
-    size_t count;
-    bool matched_known;
-} candidates_t;
+static uintptr_t known_address(const module_t *module) {
+    for (size_t i = 0; i < ARRAY_LEN(KNOWN_BUILDS); ++i) {
+        const known_build_t *build = &KNOWN_BUILDS[i];
+        if (build->timestamp == module->timestamp && build->size_of_image == module->end - module->start)
+            return module->start + build->variable_rva;
+    }
+    return 0;
+}
 
-static bool collect_pair(const proc_t *proc, uintptr_t text_start, uintptr_t setter, void *user) {
-    candidates_t *candidates = user;
+static candidate_t resolve_pair(const match_t *match) {
+    const uintptr_t setter = match->hit;
     uintptr_t variable;
-    if (!scan_rip_operand(proc, setter, SETTER_PATTERN_LEN - 1, &variable)) return false;
+    if (!scan_rip_operand(match->proc, setter, SETTER_PATTERN_LEN - 1, &variable))
+        return fail_match("读取 setter 位移失败");
 
-    const uintptr_t from = setter > text_start + MAX_ACCESSOR_DISTANCE ? setter - MAX_ACCESSOR_DISTANCE : text_start;
+    const uintptr_t from = setter - match->section_start > MAX_ACCESSOR_DISTANCE
+                               ? setter - MAX_ACCESSOR_DISTANCE : match->section_start;
     for (uintptr_t addr = from; addr + GETTER_PATTERN_LEN <= setter; ++addr) {
         uint8_t code[GETTER_PATTERN_LEN];
-        if (!proc_read(proc, addr, code, sizeof(code))) return false;
+        if (!proc_read(match->proc, addr, code, sizeof(code))) return fail_match("读取 getter 失败");
         if (!scan_matches(code, GETTER_PATTERN, GETTER_PATTERN_LEN)) continue;
-        uintptr_t getter_variable;
-        if (!scan_rip_operand(proc, addr, GETTER_PATTERN_LEN - 1, &getter_variable)) return false;
-        if (getter_variable != variable) continue;
-        if (candidates->count == 0) candidates->first = variable;
-        if (variable == candidates->known) candidates->matched_known = true;
-        ++candidates->count;
-        break;
+        uintptr_t other;
+        if (!scan_rip_operand(match->proc, addr, GETTER_PATTERN_LEN - 1, &other))
+            return fail_match("读取 getter 位移失败");
+        if (other == variable) return (candidate_t){.address = variable};
     }
-    return true;
+    return reject_match("附近没有读取同一变量的 getter");
 }
 
-static uintptr_t locate(const proc_t *proc, bool debug, locate_status_t *status, char *err, size_t err_len) {
-    *status = LOCATE_FAILED;
-    module_t module;
-    if (!proc_module(proc, "UnityPlayer.dll", &module)) {
-        snprintf(err, err_len, "无法确认 UnityPlayer.dll 的范围");
-        return 0;
-    }
-    candidates_t candidates = {};
-    for (size_t index = 0; index < ARRAY_LEN(KNOWN_BUILDS); ++index) {
-        const known_build_t *build = &KNOWN_BUILDS[index];
-        if (build->timestamp == module.timestamp && build->size_of_image == module.end - module.start) {
-            candidates.known = module.start + build->variable_rva;
-            break;
-        }
-    }
-    if (debug) {
-        fprintf(stderr, "[debug] UnityPlayer.dll range=0x%lx-0x%lx timestamp=%#x\n",
-                (unsigned long)module.start, (unsigned long)module.end, module.timestamp);
-    }
-
-    if (!scan_module(proc, &module, SETTER_PATTERN, SETTER_PATTERN_LEN, collect_pair, &candidates)) {
-        snprintf(err, err_len, "UnityPlayer.dll 扫描不完整");
-        return 0;
-    }
-    if (debug) fprintf(stderr, "[debug] 结构候选=%zu\n", candidates.count);
-
-    uintptr_t result = 0;
-    locate_status_t result_status = LOCATE_FAILED;
-    if (candidates.known && !candidates.matched_known) {
-        snprintf(err, err_len, "结构候选与已知构建表不符");
-        return 0;
-    }
-    if (candidates.count == 1) {
-        result = candidates.first;
-        result_status = LOCATE_STRUCTURAL;
-    } else if (candidates.known) {
-        result = candidates.known;
-        result_status = LOCATE_BUILD_TABLE;
-    } else {
-        snprintf(err, err_len, "结构校验得到 %zu 个候选，无法唯一定位", candidates.count);
-        return 0;
-    }
-    // 变量必须落在可写段，否则说明偏移/定位不可信
-    if (!proc_writable_value(proc, &module, result)) {
-        snprintf(err, err_len, "定位到的地址不在可写段，可能已失效");
-        return 0;
-    }
-    // 该地址当前值若不像帧率，说明可能定位到了别的变量
-    int32_t current;
-    if (!proc_read(proc, result, &current, sizeof(current))) {
-        snprintf(err, err_len, "读取定位地址的当前值失败");
-        return 0;
-    }
-    if (!plausible(current)) {
-        if (debug) fprintf(stderr, "[debug] 当前值 %d 不像帧率，判定定位失效\n", current);
-        snprintf(err, err_len, "定位到的地址当前值 %d 不像帧率，可能已失效", current);
-        return 0;
-    }
-    *status = result_status;
-    return result;
+static candidate_t frame_variable(const match_t *match, uintptr_t variable) {
+    if (!proc_writable_value(match->proc, match->module, variable)) return reject_match("目标不在模块可写段");
+    return (candidate_t){.address = variable};
 }
+
+static candidate_t resolve_limit(const match_t *match) {
+    static constexpr size_t SECOND_LOAD = 26;
+    uintptr_t first, second;
+    if (!scan_rip_operand(match->proc, match->hit, 8, &first) ||
+        !scan_rip_operand(match->proc, match->hit + SECOND_LOAD, 8, &second))
+        return fail_match("读取帧率上限分支的位移失败");
+    if (first != second) return reject_match("两个分支读取了不同的变量");
+    return frame_variable(match, first);
+}
+
+static candidate_t resolve_interval(const match_t *match) {
+    static constexpr size_t NUMERATOR_LOAD = 30;
+    uintptr_t variable, numerator;
+    if (!scan_rip_operand(match->proc, match->hit, 6, &variable) ||
+        !scan_rip_operand(match->proc, match->hit + NUMERATOR_LOAD, 8, &numerator))
+        return fail_match("读取帧间隔计算的位移失败");
+    if (numerator < match->module->start || numerator >= match->module->end ||
+        match->module->end - numerator < sizeof(float)) return reject_match("分子地址超出模块范围");
+    float value;
+    if (!proc_read(match->proc, numerator, &value, sizeof(value))) return fail_match("读取帧间隔分子失败");
+    if (value != 1.0f) return reject_match("帧间隔分子不是 1.0f");
+    return frame_variable(match, variable);
+}
+
+static const strategy_t STRATEGIES[] = {
+    {"accessor-pair-1.0", SETTER_PATTERN, SETTER_PATTERN_LEN, 0, resolve_pair},
+    {"frame-limit-1.0", LIMIT_PATTERN, ARRAY_LEN(LIMIT_PATTERN), 9, resolve_limit},
+    {"frame-interval-1.0", INTERVAL_PATTERN, ARRAY_LEN(INTERVAL_PATTERN), 47, resolve_interval},
+};
 
 const profile_t profile_planet_fps = {
     .name = "planet-fps",
     .desc = "星布谷地帧率上限 (Unity targetFrameRate)",
     .procs = PROCS,
-    .locate = locate,
+    .module = "UnityPlayer.dll",
+    .known_address = known_address,
+    .valid_value = plausible,
+    .strategies = STRATEGIES,
+    .strategy_count = ARRAY_LEN(STRATEGIES),
 };

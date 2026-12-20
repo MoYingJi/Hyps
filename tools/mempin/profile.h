@@ -3,10 +3,10 @@
 // profile 接口: 一个 profile 描述目标进程和 32 位整数的定位方式
 // 引擎 (mempin.c) 不认识任何游戏，只按这里的接口驱动
 //
-// 新增 profile 时在 profiles/ 下新增文件，实现一个 profile_t 并登记到 profiles/all.h
-// 定位逻辑优先用 scan.h 的原语拼装，原语不够时再在 profile 文件里写
+// 新增 profile 时在 profiles/ 下实现 profile_t，并在 profiles/all.h 和 profiles.c 登记
+// 私有策略留在 profile 文件中，共享策略从 strategies/ 引用
 
-#include "locate.h"
+#include "strategy.h"
 
 typedef struct profile {
     const char *name;   // 用户可见的名称，如 "genshin-fps"

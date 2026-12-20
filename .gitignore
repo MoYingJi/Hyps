@@ -48,6 +48,7 @@ compile_commands.json
 !/tools/gryph-surrogate/gryph-surrogate.c
 !/tools/mempin/*.[ch]
 !/tools/mempin/profiles/
+!/tools/mempin/strategies/
 !/tools/xwin-watch/*.[ch]
 !/tools/xwin-watch/protocols/
 !/tools/xwin-watch/generated/

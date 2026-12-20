@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include "proc.h"
+#include "locate.h"
 #include "profile.h"
 #include "profiles/all.h"
 

@@ -13,6 +13,7 @@ TOOLSPEC_SOURCES=(
     locate.c
     profiles.c
     'profiles/*.c'
+    'strategies/*.c'
 )
 TOOLSPEC_INCLUDES=(.)
-TOOLSPEC_DEPS=('*.h' 'profiles/*.h')
+TOOLSPEC_DEPS=('*.h' 'profiles/*.h' 'strategies/*.h')

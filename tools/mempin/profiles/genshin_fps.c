@@ -8,7 +8,7 @@
 #include "../profile.h"
 #include "../proc.h"
 #include "../scan.h"
-#include "all.h"
+#include "profiles/all.h"
 
 // 目标进程名，同时是进程白名单
 static const char *const PROCS[] = {"YuanShen.exe", "GenshinImpact.exe", nullptr};

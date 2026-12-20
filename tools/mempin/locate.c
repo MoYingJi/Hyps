@@ -68,10 +68,10 @@ static bool collect(const proc_t *proc, uintptr_t section_start, uintptr_t hit, 
     return true;
 }
 
-static bool scan_batch(const proc_t *proc, const module_t *module, const strategy_t *strategies,
+static bool scan_batch(const proc_t *proc, const module_t *module, const strategy_t *const *strategies,
                        size_t count, bool debug, candidates_t *sets, scan_job_t *jobs) {
     for (size_t i = 0; i < count; ++i) {
-        const strategy_t *s = &strategies[i];
+        const strategy_t *s = strategies[i];
         sets[i] = (candidates_t){.strategy = s, .module = module, .debug = debug};
         jobs[i] = (scan_job_t){s->pattern, s->len, s->anchor, collect, &sets[i]};
     }
@@ -165,7 +165,7 @@ uintptr_t profile_locate(const profile_t *profile, const strategy_t *only, const
     if (debug) fprintf(stderr, "[debug] %s 0x%lx-0x%lx timestamp=%#x\n", name,
                        (unsigned long)module.start, (unsigned long)module.end, module.timestamp);
 
-    const strategy_t *strategies = only ? only : profile->strategies;
+    const strategy_t *const *strategies = only ? &only : profile->strategies;
     const size_t count = only ? 1 : profile->strategy_count;
     candidates_t *sets = calloc(count, sizeof(*sets));
     scan_job_t *jobs = calloc(count, sizeof(*jobs));

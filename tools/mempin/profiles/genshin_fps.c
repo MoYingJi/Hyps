@@ -103,10 +103,22 @@ static candidate_t fps60_pair(const match_t *match) {
     return setter_result;
 }
 
-static const strategy_t STRATEGIES[] = {
-    {"frame-set-classic", FRAME_SET, ARRAY_LEN(FRAME_SET), 14, frame_set},
-    {"frame-get-7.3", FRAME_GET, ARRAY_LEN(FRAME_GET), 10, frame_get},
-    {"fps60-pair-7.3", FPS60_PAIR, ARRAY_LEN(FPS60_PAIR), 1, fps60_pair},
+static const strategy_t FRAME_SET_STRATEGY = {
+    "frame-set-classic", FRAME_SET, ARRAY_LEN(FRAME_SET), 14, frame_set,
+};
+
+static const strategy_t FRAME_GET_STRATEGY = {
+    "frame-get-7.3", FRAME_GET, ARRAY_LEN(FRAME_GET), 10, frame_get,
+};
+
+static const strategy_t FPS60_PAIR_STRATEGY = {
+    "fps60-pair-7.3", FPS60_PAIR, ARRAY_LEN(FPS60_PAIR), 1, fps60_pair,
+};
+
+static const strategy_t *const STRATEGIES[] = {
+    &FRAME_SET_STRATEGY,
+    &FRAME_GET_STRATEGY,
+    &FPS60_PAIR_STRATEGY,
 };
 
 const profile_t profile_genshin_fps = {

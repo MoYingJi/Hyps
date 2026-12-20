@@ -14,7 +14,7 @@ typedef struct profile {
     // 目标进程的可执行文件名列表，以 nullptr 结束
     // 既是查找 PID 的依据，也是进程白名单
     const char *const *procs;
-    const strategy_t *strategies;
+    const strategy_t *const *strategies;  // 按需组合私有和共享策略
     size_t strategy_count;
     const char *module;  // 留空时按 procs 查找主模块
     // 可选的构建表只用于核对和消歧，不能替代结构匹配

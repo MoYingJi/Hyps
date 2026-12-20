@@ -90,7 +90,7 @@ static void print_profiles() {
         }
         printf(")\n");
         for (size_t j = 0; j < p->strategy_count; ++j) {
-            printf("      %s\n", p->strategies[j].id);
+            printf("      %s\n", p->strategies[j]->id);
         }
     }
 }

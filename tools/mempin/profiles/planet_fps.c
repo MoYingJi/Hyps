@@ -133,10 +133,22 @@ static candidate_t resolve_interval(const match_t *match) {
     return frame_variable(match, variable);
 }
 
-static const strategy_t STRATEGIES[] = {
-    {"accessor-pair-1.0", SETTER_PATTERN, SETTER_PATTERN_LEN, 0, resolve_pair},
-    {"frame-limit-1.0", LIMIT_PATTERN, ARRAY_LEN(LIMIT_PATTERN), 9, resolve_limit},
-    {"frame-interval-1.0", INTERVAL_PATTERN, ARRAY_LEN(INTERVAL_PATTERN), 47, resolve_interval},
+static const strategy_t ACCESSOR_PAIR = {
+    "accessor-pair-1.0", SETTER_PATTERN, SETTER_PATTERN_LEN, 0, resolve_pair,
+};
+
+static const strategy_t FRAME_LIMIT = {
+    "frame-limit-1.0", LIMIT_PATTERN, ARRAY_LEN(LIMIT_PATTERN), 9, resolve_limit,
+};
+
+static const strategy_t FRAME_INTERVAL = {
+    "frame-interval-1.0", INTERVAL_PATTERN, ARRAY_LEN(INTERVAL_PATTERN), 47, resolve_interval,
+};
+
+static const strategy_t *const STRATEGIES[] = {
+    &ACCESSOR_PAIR,
+    &FRAME_LIMIT,
+    &FRAME_INTERVAL,
 };
 
 const profile_t profile_planet_fps = {

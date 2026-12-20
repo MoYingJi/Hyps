@@ -21,7 +21,7 @@ const profile_t *profile_find(const char *name) {
 
 const strategy_t *profile_strategy(const profile_t *profile, const char *id) {
     for (size_t i = 0; i < profile->strategy_count; ++i) {
-        if (strcmp(profile->strategies[i].id, id) == 0) return &profile->strategies[i];
+        if (strcmp(profile->strategies[i]->id, id) == 0) return profile->strategies[i];
     }
     return nullptr;
 }

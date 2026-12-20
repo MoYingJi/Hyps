@@ -137,12 +137,18 @@ runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按
 
 | 配置项 | 环境变量，从高到低 | 默认值 |
 | --- | --- | --- |
-| `compile.CC` | `HYPS_CC` > `CC` | `gcc` |
-| `compile.CFLAGS` | `HYPS_CFLAGS` > `CFLAGS` | `[]` |
-| `compile.mingw.CC` | `HYPS_MINGW_CC` | `x86_64-w64-mingw32-gcc` |
-| `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` | `[]` |
+| `compile.CC` | `HYPS_CC` > `CC` | `(gcc)` |
+| `compile.CFLAGS` | `HYPS_CFLAGS` > `CFLAGS` | `(-O2 -Wall -Wextra)` |
+| `compile.mingw.CC` | `HYPS_MINGW_CC` | `(x86_64-w64-mingw32-gcc)` |
+| `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` | `(-O2 -Wall -Wextra)` |
 
 配置值和环境变量都支持 `args` 写法，例如 `HYPS_CFLAGS='-DNAME="hello world" -O2'`。环境变量中的模板按字面传递。显式空值仍参与覆盖，选中的值格式错误或编译器为空时会报错。
+
+`CC` 可包含编译器包装器或目标平台参数，例如 `compile.CC = (ccache gcc)` 或 `compile.mingw.CC = (clang -target x86_64-windows-gnu)`。
+
+显式设置的 `CFLAGS` 会整体替换默认参数。例如，`compile.CFLAGS = ()` 会清空宿主工具的默认参数，仍保留 ToolSpec 指定的编译要求。
+
+`toolspec.sh` 中的 `TOOLSPEC_CFLAGS` 只声明工具正常构建或运行所必需的参数，例如共享库的 `-fPIC -shared`。优化等级和警告选项由用户通过上述配置或环境变量控制。
 
 ToolSpec 的编译器结果也使用数组，执行、缓存指纹和编译数据库均保留完整编译器命令及参数。工具可在自己的 `toolspec.sh` 中设置 `TOOLSPEC_C_STANDARD`，未设置时沿用 `./init.sh --check` 显示的项目默认标准。
 

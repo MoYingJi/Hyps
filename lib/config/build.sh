@@ -17,10 +17,10 @@ source "$SCRIPT_DIR/utils/string.sh"
 source "$SCRIPT_DIR/utils/array.sh"
 
 # 编译器属于机器，不属于游戏: 同一份工具产物被多个游戏共用，按游戏配置会导致同一工具因游戏而异
-config_declare compile.CC args --in global --default gcc
-config_declare compile.CFLAGS args --in global --default '[]'
-config_declare compile.mingw.CC args --in global --default x86_64-w64-mingw32-gcc
-config_declare compile.mingw.CFLAGS args --in global --default '[]'
+config_declare compile.CC args --in global --default '(gcc)'
+config_declare compile.CFLAGS args --in global --default '(-O2 -Wall -Wextra)'
+config_declare compile.mingw.CC args --in global --default '(x86_64-w64-mingw32-gcc)'
+config_declare compile.mingw.CFLAGS args --in global --default '(-O2 -Wall -Wextra)'
 
 build_load_config() {
     build_read_args compile.CC BUILD_CC HYPS_CC CC || return $?

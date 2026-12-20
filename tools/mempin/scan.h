@@ -12,18 +12,15 @@ static constexpr int16_t WILD = INT16_MIN;
 
 typedef bool (*scan_hit_fn)(const proc_t *proc, uintptr_t section_start, uintptr_t addr, void *user);
 
-// anchor 指定用于快速筛选的固定字节下标，完整匹配仍检查所有非通配字节
 typedef struct {
     const int16_t *bytes;
     size_t len;
-    size_t anchor;
 } pattern_t;
 
 // 在文件作用域使用，匿名数组具有静态存储期，sizeof 只计算长度
-#define PATTERN(index, ...) {                                         \
+#define PATTERN(...) {                                                \
     .bytes = (const int16_t[]){__VA_ARGS__},                          \
     .len = sizeof((const int16_t[]){__VA_ARGS__}) / sizeof(int16_t),  \
-    .anchor = (index),                                                \
 }
 
 typedef struct {

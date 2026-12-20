@@ -78,7 +78,7 @@ static candidate_t fps60_pair(const match_t *match) {
 // SetFrameCount 调用点: call; call; cmp eax, 0x1f; setl byte [rip+disp], al; mov rax, [rip+disp]
 static const strategy_t FRAME_SET_STRATEGY = {
     .id = "frame-set-classic",
-    .pattern = PATTERN(14,
+    .pattern = PATTERN(
         0xE8, WILD, WILD, WILD, WILD,
         0xE8, WILD, WILD, WILD, WILD,
         0x83, 0xF8, 0x1F,
@@ -92,7 +92,7 @@ static const strategy_t FRAME_SET_STRATEGY = {
 // https://github.com/Rukkhadevata123/hutao-minhook-ng/commit/23a7009872a092befc93297bec636114fe10bfe2
 static const strategy_t FRAME_GET_STRATEGY = {
     .id = "frame-get-7.3",
-    .pattern = PATTERN(10,
+    .pattern = PATTERN(
         0xE8, WILD, WILD, WILD, WILD,
         0x0F, 0x57, 0xC0,
         0xF3, 0x0F, 0x2A, 0xC0,
@@ -105,7 +105,7 @@ static const strategy_t FRAME_GET_STRATEGY = {
 // CN 7.3: mov ecx, 60; call; 两次 RIP 相对读取; add ecx, -2
 static const strategy_t FPS60_PAIR_STRATEGY = {
     .id = "fps60-pair-7.3",
-    .pattern = PATTERN(1,
+    .pattern = PATTERN(
         0xB9, 0x3C, 0x00, 0x00, 0x00,
         0xE8, WILD, WILD, WILD, WILD,
         0x8B, 0x0D, WILD, WILD, WILD, WILD,

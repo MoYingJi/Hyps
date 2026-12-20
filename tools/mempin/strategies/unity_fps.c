@@ -67,7 +67,7 @@ static candidate_t resolve_interval(const match_t *match) {
 // 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
 const strategy_t unity_fps_accessor_pair = {
     .id = "unity/fps/accessor-pair",
-    .pattern = PATTERN(0,
+    .pattern = PATTERN(
         0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3,
     ),
     .resolve = resolve_pair,
@@ -77,7 +77,7 @@ const strategy_t unity_fps_accessor_pair = {
 // 两次 movd 都有独立的 RIP 位移，不能直接比较位移字节
 const strategy_t unity_fps_frame_limit = {
     .id = "unity/fps/frame-limit",
-    .pattern = PATTERN(9,
+    .pattern = PATTERN(
         0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
         0x0F, 0x5B, 0xC0,
         0x0F, 0x2F, 0xC6,
@@ -97,7 +97,7 @@ const strategy_t unity_fps_frame_limit = {
 // 中间的统计代码不修改 eax，随后判断正值并计算 1.0f / fps
 const strategy_t unity_fps_frame_interval = {
     .id = "unity/fps/frame-interval",
-    .pattern = PATTERN(47,
+    .pattern = PATTERN(
         0x8B, 0x05, WILD, WILD, WILD, WILD,
         0x0F, 0x5B, 0xC9,
         0xF3, 0x0F, 0x59, 0x0D, WILD, WILD, WILD, WILD,

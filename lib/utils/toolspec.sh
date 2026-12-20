@@ -60,13 +60,51 @@ _toolspec_add_backend() {
     local -n _bsources="TOOLSPEC_BACKEND_${backend}_SOURCES"
     local -n _bdefines="TOOLSPEC_BACKEND_${backend}_DEFINES"
     local -n _blibs="TOOLSPEC_BACKEND_${backend}_LIBS"
-    local f
-
-    for f in "${_bsources[@]}"; do
-        _out_sources+=("$TOOLSPEC_DIR/$f")
-    done
+    _out_sources+=("${_bsources[@]}")
     _out_defines+=("${_bdefines[@]}")
     _out_libs+=("${_blibs[@]}")
+}
+
+# 在子 shell 中展开相对路径，隔离调用方的 glob 选项，按字节排序
+_toolspec_glob() (
+    local LC_ALL=C IFS='' file
+    unset GLOBIGNORE GLOBSORT
+    set +f
+    shopt -u failglob dotglob nocaseglob globstar extglob
+    shopt -s nullglob
+    # shellcheck disable=SC2086 # 仅展开 spec 中的模式，工具目录按字面量处理
+    for file in "$TOOLSPEC_DIR"/$1; do
+        if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi
+    done
+)
+
+# SOURCES 和 DEPS 中的模式要加引号，如 'profiles/*.c'
+# 每个模式至少匹配一个文件，重叠时保留首次出现的位置
+_toolspec_expand() {
+    local -n _result="$1"
+    shift
+    local entry file
+    local -a matches
+    local -A seen=()
+    for entry in "$@"; do
+        case "$entry" in
+            *'**'*)
+                echo "[$TOOLSPEC_NAME] 不支持递归匹配: $entry" >&2
+                return 1 ;;
+            *'*'*|*'?'*|*'['*)
+                mapfile -d '' -t matches < <(_toolspec_glob "$entry")
+                if (( ! ${#matches[@]} )); then
+                    echo "[$TOOLSPEC_NAME] 未匹配到文件: $entry" >&2
+                    return 1
+                fi ;;
+            *) matches=("$TOOLSPEC_DIR/$entry") ;;
+        esac
+        for file in "${matches[@]}"; do
+            [[ ${seen[$file]+yes} ]] && continue
+            seen[$file]=1
+            _result+=("$file")
+        done
+    done
 }
 
 # toolspec_resolve <CC 数组名> <用户 CFLAGS 数组名> [backend...]
@@ -76,22 +114,18 @@ toolspec_resolve() {
     shift 2
 
     local -a sources=() defines=() libs=() deps=()
-    local f d b
-
-    for f in "${TOOLSPEC_SOURCES[@]}"; do
-        sources+=("$TOOLSPEC_DIR/$f")
-    done
-    for f in "${TOOLSPEC_DEPS[@]}"; do
-        deps+=("$TOOLSPEC_DIR/$f")
-    done
+    local -a entries=("${TOOLSPEC_SOURCES[@]}")
+    local d b
 
     for b in "$@"; do
         if ! _toolspec_is_backend "$b"; then
             echo "[$TOOLSPEC_NAME] 未知后端: '$b'" >&2
             return 1
         fi
-        _toolspec_add_backend "$b" sources defines libs
+        _toolspec_add_backend "$b" entries defines libs
     done
+    _toolspec_expand sources "${entries[@]}" || return 1
+    _toolspec_expand deps "${TOOLSPEC_DEPS[@]}" || return 1
 
     TOOLSPEC_RESULT_CC=("${_user_cc[@]}")
     TOOLSPEC_RESULT_CFLAGS=("${_user_cflags[@]}" "-std=$TOOLSPEC_C_STANDARD" "${TOOLSPEC_CFLAGS[@]}")

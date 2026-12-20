@@ -12,8 +12,7 @@ TOOLSPEC_SOURCES=(
     scan.c
     locate.c
     profiles.c
-    profiles/genshin_fps.c
-    profiles/planet_fps.c
+    'profiles/*.c'
 )
 TOOLSPEC_INCLUDES=(.)
-TOOLSPEC_DEPS=(common.h proc.h scan.h locate.h profile.h profiles/all.h)
+TOOLSPEC_DEPS=('*.h' 'profiles/*.h')

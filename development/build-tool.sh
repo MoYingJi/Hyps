@@ -88,7 +88,6 @@ resolve_backends() {
 # check_tool <工具目录>
 check_tool() {
     local dir="$1" file missing=()
-    local -a inputs=()
 
     toolspec_load "$dir" || return 1
     resolve_backends
@@ -98,8 +97,7 @@ check_tool() {
     toolspec_resolve "$cc_name" "$flags_name" "${BACKENDS[@]}" || return 1
 
     # 指纹会把缺失的输入当成空内容，所以这里单独确认每个输入都存在
-    inputs=("${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_DEPS[@]/#/$dir/}")
-    for file in "${inputs[@]}"; do
+    for file in "${TOOLSPEC_RESULT_INPUTS[@]}"; do
         [[ -f "$file" ]] || missing+=("$file")
     done
     (( ${#missing[@]} == 0 )) || {

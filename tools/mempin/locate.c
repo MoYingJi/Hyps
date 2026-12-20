@@ -103,6 +103,16 @@ static const char *find_module(const profile_t *profile, const proc_t *proc, mod
     return nullptr;
 }
 
+static uintptr_t known_address(const build_table_t *table, const module_t *module) {
+    if (!table) return 0;
+    for (size_t i = 0; i < table->count; ++i) {
+        const known_build_t *build = &table->items[i];
+        if (build->timestamp == module->timestamp && build->size_of_image == module->end - module->start)
+            return module->start + build->variable_rva;
+    }
+    return 0;
+}
+
 // 失配的策略不提供约束
 // 参与求交的集合一旦相交为空，后续策略不能恢复它
 static uintptr_t select_address(candidates_t *sets, size_t count, uintptr_t known, bool debug,
@@ -179,7 +189,7 @@ uintptr_t profile_locate(const profile_t *profile, const strategy_t *only, const
         if (debug) {
             for (size_t i = 0; i < count; ++i) report(&sets[i]);
         }
-        const uintptr_t known = profile->known_address ? profile->known_address(&module) : 0;
+        const uintptr_t known = known_address(profile->builds, &module);
         address = select_address(sets, count, known, debug, &source, err, err_len);
     }
     free(jobs);

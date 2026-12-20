@@ -8,6 +8,18 @@
 
 #include "strategy.h"
 
+// PE 时间戳和映像大小用于筛选已知构建，不能唯一标识模块
+typedef struct {
+    uint32_t timestamp;
+    uint32_t size_of_image;
+    uint32_t variable_rva;
+} known_build_t;
+
+typedef struct {
+    const known_build_t *items;
+    size_t count;
+} build_table_t;
+
 typedef struct profile {
     const char *name;   // 用户可见的名称，如 "genshin-fps"
     const char *desc;   // 一句话说明，用于 --list
@@ -18,8 +30,7 @@ typedef struct profile {
     size_t strategy_count;
     const char *module;  // 留空时按 procs 查找主模块
     // 可选的构建表只用于核对和消歧，不能替代结构匹配
-    // 未知构建返回 0
-    uintptr_t (*known_address)(const module_t *module);
+    const build_table_t *builds;
     bool (*valid_value)(int32_t value);  // 可选的最终值校验
 } profile_t;
 

@@ -68,14 +68,14 @@ static bool collect(const proc_t *proc, uintptr_t section_start, uintptr_t hit, 
     return true;
 }
 
-static bool scan_batch(const proc_t *proc, const module_t *module, const strategy_t *const *strategies,
-                       size_t count, bool debug, candidates_t *sets, scan_job_t *jobs) {
-    for (size_t i = 0; i < count; ++i) {
-        const strategy_t *s = strategies[i];
+static bool scan_batch(const proc_t *proc, const module_t *module, strategy_list_t strategies,
+                       bool debug, candidates_t *sets, scan_job_t *jobs) {
+    for (size_t i = 0; i < strategies.count; ++i) {
+        const strategy_t *s = strategies.items[i];
         sets[i] = (candidates_t){.strategy = s, .module = module, .debug = debug};
         jobs[i] = (scan_job_t){.pattern = s->pattern, .on_hit = collect, .user = &sets[i]};
     }
-    return scan_module_many(proc, module, jobs, count);
+    return scan_module_many(proc, module, jobs, strategies.count);
 }
 
 static void print_rvas(const address_set_t *set, uintptr_t base) {
@@ -97,16 +97,16 @@ static void report(const candidates_t *set) {
 
 static const char *find_module(const profile_t *profile, const proc_t *proc, module_t *module) {
     if (profile->module) return proc_module(proc, profile->module, module) ? profile->module : nullptr;
-    for (size_t i = 0; profile->procs[i]; ++i) {
-        if (proc_module(proc, profile->procs[i], module)) return profile->procs[i];
+    for (size_t i = 0; i < profile->procs.count; ++i) {
+        const char *name = profile->procs.items[i];
+        if (proc_module(proc, name, module)) return name;
     }
     return nullptr;
 }
 
-static uintptr_t known_address(const build_table_t *table, const module_t *module) {
-    if (!table) return 0;
-    for (size_t i = 0; i < table->count; ++i) {
-        const known_build_t *build = &table->items[i];
+static uintptr_t known_address(build_table_t table, const module_t *module) {
+    for (size_t i = 0; i < table.count; ++i) {
+        const known_build_t *build = &table.items[i];
         if (build->timestamp == module->timestamp && build->size_of_image == module->end - module->start)
             return module->start + build->variable_rva;
     }
@@ -175,15 +175,15 @@ uintptr_t profile_locate(const profile_t *profile, const strategy_t *only, const
     if (debug) fprintf(stderr, "[debug] %s 0x%lx-0x%lx timestamp=%#x\n", name,
                        (unsigned long)module.start, (unsigned long)module.end, module.timestamp);
 
-    const strategy_t *const *strategies = only ? &only : profile->strategies;
-    const size_t count = only ? 1 : profile->strategy_count;
+    const strategy_list_t strategies = only ? (strategy_list_t){.items = &only, .count = 1} : profile->strategies;
+    const size_t count = strategies.count;
     candidates_t *sets = calloc(count, sizeof(*sets));
     scan_job_t *jobs = calloc(count, sizeof(*jobs));
     locate_status_t source = LOCATE_STRUCTURAL;
     uintptr_t address = 0;
     if (!sets || !jobs) {
         snprintf(err, err_len, "无法分配定位任务");
-    } else if (!scan_batch(proc, &module, strategies, count, debug, sets, jobs)) {
+    } else if (!scan_batch(proc, &module, strategies, debug, sets, jobs)) {
         snprintf(err, err_len, "%s 模块扫描不完整", name);
     } else {
         if (debug) {

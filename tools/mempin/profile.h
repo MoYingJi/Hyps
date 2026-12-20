@@ -20,18 +20,24 @@ typedef struct {
     size_t count;
 } build_table_t;
 
+typedef struct {
+    const char *const *items;
+    size_t count;
+} proc_list_t;
+
+typedef struct {
+    const strategy_t *const *items;
+    size_t count;
+} strategy_list_t;
+
 typedef struct profile {
-    const char *name;   // 用户可见的名称，如 "genshin-fps"
-    const char *desc;   // 一句话说明，用于 --list
-    // 目标进程的可执行文件名列表，以 nullptr 结束
-    // 既是查找 PID 的依据，也是进程白名单
-    const char *const *procs;
-    const strategy_t *const *strategies;  // 按需组合私有和共享策略
-    size_t strategy_count;
-    const char *module;  // 留空时按 procs 查找主模块
-    // 可选的构建表只用于核对和消歧，不能替代结构匹配
-    const build_table_t *builds;
-    bool (*valid_value)(int32_t value);  // 可选的最终值校验
+    const char *name;            // 用户可见的名称，如 "genshin-fps"
+    const char *desc;            // 一句话说明，用于 --list
+    proc_list_t procs;           // 查找 PID 的可执行文件名列表，同时用作进程白名单
+    strategy_list_t strategies;  // 按需组合私有和共享策略
+    const char *module;          // 留空时按 procs 查找主模块
+    build_table_t builds;        // 仅用于核对和消歧，不能替代结构匹配
+    bool (*valid_value)(int32_t value);// 可选的最终值校验
 } profile_t;
 
 const profile_t *profile_find(const char *name);

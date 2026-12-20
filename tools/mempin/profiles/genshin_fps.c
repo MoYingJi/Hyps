@@ -10,9 +10,6 @@
 #include "../scan.h"
 #include "profiles/all.h"
 
-// 目标进程名，同时是进程白名单
-static const char *const PROCS[] = {"YuanShen.exe", "GenshinImpact.exe", nullptr};
-
 static candidate_t follow_call(const match_t *match, uintptr_t call) {
     static constexpr unsigned MAX_HOPS = 5;
 
@@ -115,16 +112,13 @@ static const strategy_t FPS60_PAIR_STRATEGY = {
     .resolve = fps60_pair,
 };
 
-static const strategy_t *const STRATEGIES[] = {
-    &FRAME_SET_STRATEGY,
-    &FRAME_GET_STRATEGY,
-    &FPS60_PAIR_STRATEGY,
-};
-
 const profile_t profile_genshin_fps = {
     .name = "genshin-fps",
     .desc = "原神帧率上限",
-    .procs = PROCS,
-    .strategies = STRATEGIES,
-    .strategy_count = ARRAY_LEN(STRATEGIES),
+    .procs = ARRAY_VIEW_OF(const char *const, "YuanShen.exe", "GenshinImpact.exe"),
+    .strategies = ARRAY_VIEW_OF(const strategy_t *const,
+        &FRAME_SET_STRATEGY,
+        &FRAME_GET_STRATEGY,
+        &FPS60_PAIR_STRATEGY,
+    ),
 };

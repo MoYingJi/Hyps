@@ -11,8 +11,8 @@
 static constexpr size_t CHUNK_SIZE = 64 * 1024;
 
 bool scan_matches(const uint8_t *buf, const pattern_t *pattern) {
-    for (size_t index = 0; index < pattern->len; ++index) {
-        if (pattern->bytes[index] != WILD && pattern->bytes[index] != buf[index]) return false;
+    for (size_t index = 0; index < pattern->count; ++index) {
+        if (pattern->items[index] != WILD && pattern->items[index] != buf[index]) return false;
     }
     return true;
 }
@@ -28,8 +28,8 @@ static void select_anchors(const uint8_t *buf, size_t size, const scan_job_t *jo
         const pattern_t *pattern = &jobs[i].pattern;
         size_t best = SIZE_MAX;
         anchors[i] = 0;
-        for (size_t j = 0; j < pattern->len; ++j) {
-            const int byte = pattern->bytes[j];
+        for (size_t j = 0; j < pattern->count; ++j) {
+            const int byte = pattern->items[j];
             if (byte == WILD || frequency[(uint8_t)byte] >= best) continue;
             anchors[i] = j;
             best = frequency[(uint8_t)byte];
@@ -51,10 +51,10 @@ static bool scan_range(const proc_t *proc, uintptr_t start, uintptr_t end,
         for (size_t i = 0; i < count; ++i) {
             const scan_job_t *job = &jobs[i];
             const pattern_t *pattern = &job->pattern;
-            if (size < pattern->len) continue;
-            const size_t limit = last ? size - pattern->len + 1 : step;
+            if (size < pattern->count) continue;
+            const size_t limit = last ? size - pattern->count + 1 : step;
             const size_t anchor = anchors[i];
-            const int byte = pattern->bytes[anchor];
+            const int byte = pattern->items[anchor];
             size_t offset = 0;
             while (offset < limit) {
                 if (byte != WILD) {
@@ -76,8 +76,8 @@ bool scan_module_many(const proc_t *proc, const module_t *module, const scan_job
     size_t longest = 0;
     for (size_t i = 0; i < count; ++i) {
         const pattern_t *pattern = &jobs[i].pattern;
-        if (!pattern->len || pattern->len > CHUNK_SIZE) return false;
-        if (pattern->len > longest) longest = pattern->len;
+        if (!pattern->count || pattern->count > CHUNK_SIZE) return false;
+        if (pattern->count > longest) longest = pattern->count;
     }
     if (!longest) return false;
     const mapping_t *mappings;

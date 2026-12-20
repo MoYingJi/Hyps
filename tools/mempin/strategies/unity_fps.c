@@ -5,12 +5,13 @@
 #include "../common.h"
 #include "../scan.h"
 
+// 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
+static constexpr int16_t SETTER_BYTES[] = {0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3};
+static const pattern_t SETTER_PATTERN = ARRAY_VIEW(SETTER_BYTES);
+
 // 读取 targetFrameRate 的指令: mov eax, [rip+disp]; ret
 static constexpr int16_t GETTER_BYTES[] = {0x8B, 0x05, WILD, WILD, WILD, WILD, 0xC3};
-static const pattern_t GETTER_PATTERN = {
-    .bytes = GETTER_BYTES,
-    .len = ARRAY_LEN(GETTER_BYTES),
-};
+static const pattern_t GETTER_PATTERN = ARRAY_VIEW(GETTER_BYTES);
 
 // 设置访问器与读取访问器之间的最大距离
 static constexpr uintptr_t MAX_ACCESSOR_DISTANCE = 32;
@@ -18,17 +19,17 @@ static constexpr uintptr_t MAX_ACCESSOR_DISTANCE = 32;
 static candidate_t resolve_pair(const match_t *match) {
     const uintptr_t setter = match->hit;
     uintptr_t variable;
-    if (!scan_rip_operand(match->proc, setter, unity_fps_accessor_pair.pattern.len - 1, &variable))
+    if (!scan_rip_operand(match->proc, setter, ARRAY_LEN(SETTER_BYTES) - 1, &variable))
         return fail_match("读取 setter 位移失败");
 
     const uintptr_t from = setter - match->section_start > MAX_ACCESSOR_DISTANCE
                                ? setter - MAX_ACCESSOR_DISTANCE : match->section_start;
-    for (uintptr_t addr = from; addr + GETTER_PATTERN.len <= setter; ++addr) {
+    for (uintptr_t addr = from; addr + ARRAY_LEN(GETTER_BYTES) <= setter; ++addr) {
         uint8_t code[ARRAY_LEN(GETTER_BYTES)];
         if (!proc_read(match->proc, addr, code, sizeof(code))) return fail_match("读取 getter 失败");
         if (!scan_matches(code, &GETTER_PATTERN)) continue;
         uintptr_t other;
-        if (!scan_rip_operand(match->proc, addr, GETTER_PATTERN.len - 1, &other))
+        if (!scan_rip_operand(match->proc, addr, ARRAY_LEN(GETTER_BYTES) - 1, &other))
             return fail_match("读取 getter 位移失败");
         if (other == variable) return (candidate_t){.address = variable};
     }
@@ -64,12 +65,9 @@ static candidate_t resolve_interval(const match_t *match) {
     return frame_variable(match, variable);
 }
 
-// 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
 const strategy_t unity_fps_accessor_pair = {
     .id = "unity/fps/accessor-pair",
-    .pattern = PATTERN(
-        0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3,
-    ),
+    .pattern = SETTER_PATTERN,
     .resolve = resolve_pair,
 };
 

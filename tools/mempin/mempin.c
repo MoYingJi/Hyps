@@ -83,15 +83,15 @@ static volatile sig_atomic_t received_signal = 0;
 
 static void print_profiles() {
     printf("可用的 profile:\n");
-    for (size_t i = 0; MEMPIN_PROFILES[i] != nullptr; ++i) {
-        const profile_t *p = MEMPIN_PROFILES[i];
+    for (size_t i = 0; i < MEMPIN_PROFILES.count; ++i) {
+        const profile_t *p = MEMPIN_PROFILES.items[i];
         printf("  %-16s %s (进程: ", p->name, p->desc);
-        for (size_t j = 0; p->procs[j] != nullptr; ++j) {
-            printf("%s%s", j > 0 ? ", " : "", p->procs[j]);
+        for (size_t j = 0; j < p->procs.count; ++j) {
+            printf("%s%s", j > 0 ? ", " : "", p->procs.items[j]);
         }
         printf(")\n");
-        for (size_t j = 0; j < p->strategy_count; ++j) {
-            printf("      %s\n", p->strategies[j]->id);
+        for (size_t j = 0; j < p->strategies.count; ++j) {
+            printf("      %s\n", p->strategies.items[j]->id);
         }
     }
 }
@@ -229,15 +229,17 @@ static bool select_pid(const options_t *opts, const profile_t *profile, pid_t *p
     pid_t pids[MAX_CANDIDATES + 1];
     unsigned long long starttimes[MAX_CANDIDATES + 1];
     size_t count = 0;
-    for (size_t index = 0; profile->procs[index] != nullptr; ++index) {
-        count += proc_find_by_name(profile->procs[index], pids + count, starttimes + count, MAX_CANDIDATES + 1 - count);
+    for (size_t index = 0; index < profile->procs.count; ++index) {
+        count += proc_find_by_name(profile->procs.items[index], pids + count, starttimes + count,
+                                   MAX_CANDIDATES + 1 - count);
         if (count > MAX_CANDIDATES) {
             fprintf(stderr, "错误: 候选进程过多，请用 --pid 指定\n");
             return false;
         }
     }
     if (count == 0) {
-        fprintf(stderr, "错误: 没有找到 %s 的进程，请确认游戏正在运行，或用 --pid 指定\n", profile->procs[0]);
+        fprintf(stderr, "错误: 没有找到 %s 的进程，请确认游戏正在运行，或用 --pid 指定\n",
+                profile->procs.count ? profile->procs.items[0] : profile->name);
         return false;
     }
 
@@ -484,8 +486,8 @@ int main(int argc, char **argv) {
     // profile 声明的任意一个进程名都可以
     proc_t *proc = nullptr;
     bool opened = false;
-    for (size_t i = 0; profile->procs[i] != nullptr && !opened; ++i) {
-        const proc_err_t result = proc_open(&proc, profile->procs[i], pid);
+    for (size_t i = 0; i < profile->procs.count && !opened; ++i) {
+        const proc_err_t result = proc_open(&proc, profile->procs.items[i], pid);
         if (result == PROC_NO_MEMORY) {
             fprintf(stderr, "错误: 内存不足\n");
             return EXIT_IO;

@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "common.h"
 #include "proc.h"
 
 // 特征码中的通配字节，匹配任意值
@@ -13,15 +14,11 @@ static constexpr int16_t WILD = INT16_MIN;
 typedef bool (*scan_hit_fn)(const proc_t *proc, uintptr_t section_start, uintptr_t addr, void *user);
 
 typedef struct {
-    const int16_t *bytes;
-    size_t len;
+    const int16_t *items;
+    size_t count;
 } pattern_t;
 
-// 在文件作用域使用，匿名数组具有静态存储期，sizeof 只计算长度
-#define PATTERN(...) {                                                \
-    .bytes = (const int16_t[]){__VA_ARGS__},                          \
-    .len = sizeof((const int16_t[]){__VA_ARGS__}) / sizeof(int16_t),  \
-}
+#define PATTERN(...) ARRAY_VIEW_OF(const int16_t, __VA_ARGS__)
 
 typedef struct {
     pattern_t pattern;

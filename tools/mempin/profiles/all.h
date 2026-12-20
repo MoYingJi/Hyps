@@ -10,4 +10,9 @@
 extern const profile_t profile_genshin_fps;
 extern const profile_t profile_planet_fps;
 
-extern const profile_t *const MEMPIN_PROFILES[];  // 以 nullptr 结束，定义在 profiles.c
+typedef struct {
+    const profile_t *const *items;
+    size_t count;
+} profile_list_t;
+
+extern const profile_list_t MEMPIN_PROFILES;

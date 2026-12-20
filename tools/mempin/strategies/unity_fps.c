@@ -5,64 +5,30 @@
 #include "../common.h"
 #include "../scan.h"
 
-// 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
-static constexpr int16_t SETTER_PATTERN[] = {0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3};
-static constexpr size_t SETTER_PATTERN_LEN = ARRAY_LEN(SETTER_PATTERN);
-
 // 读取 targetFrameRate 的指令: mov eax, [rip+disp]; ret
-static constexpr int16_t GETTER_PATTERN[] = {0x8B, 0x05, WILD, WILD, WILD, WILD, 0xC3};
-static constexpr size_t GETTER_PATTERN_LEN = ARRAY_LEN(GETTER_PATTERN);
+static constexpr int16_t GETTER_BYTES[] = {0x8B, 0x05, WILD, WILD, WILD, WILD, 0xC3};
+static const pattern_t GETTER_PATTERN = {
+    .bytes = GETTER_BYTES,
+    .len = ARRAY_LEN(GETTER_BYTES),
+};
 
 // 设置访问器与读取访问器之间的最大距离
 static constexpr uintptr_t MAX_ACCESSOR_DISTANCE = 32;
 
-// 同一函数的两条分支加载同一整数，将其转为浮点数并与零、另一上限比较
-// 两次 movd 都有独立的 RIP 位移，不能直接比较位移字节
-static constexpr int16_t LIMIT_PATTERN[] = {
-    0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
-    0x0F, 0x5B, 0xC0,
-    0x0F, 0x2F, 0xC6,
-    0x76, WILD,
-    0x0F, 0x2F, 0xC8,
-    0x77, WILD,
-    0x0F, 0x28, 0xC1,
-    0xEB, WILD,
-    0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
-    0x0F, 0x5B, 0xC0,
-    0x0F, 0x2F, 0xF0,
-};
-
-// mov eax,[rip+disp] 加载帧率
-// 中间的统计代码不修改 eax，随后判断正值并计算 1.0f / fps
-static constexpr int16_t INTERVAL_PATTERN[] = {
-    0x8B, 0x05, WILD, WILD, WILD, WILD,
-    0x0F, 0x5B, 0xC9,
-    0xF3, 0x0F, 0x59, 0x0D, WILD, WILD, WILD, WILD,
-    0xF3, 0x0F, 0x58, 0xC8,
-    0xF3, 0x0F, 0x11, 0x4B, WILD,
-    0x85, 0xC0,
-    0x7E, WILD,
-    0xF3, 0x0F, 0x10, 0x0D, WILD, WILD, WILD, WILD,
-    0x66, 0x0F, 0x6E, 0xC0,
-    0x0F, 0x5B, 0xC0,
-    0xF3, 0x0F, 0x5E, 0xC8,
-    0x0F, 0x2F, 0xE1,
-};
-
 static candidate_t resolve_pair(const match_t *match) {
     const uintptr_t setter = match->hit;
     uintptr_t variable;
-    if (!scan_rip_operand(match->proc, setter, SETTER_PATTERN_LEN - 1, &variable))
+    if (!scan_rip_operand(match->proc, setter, unity_fps_accessor_pair.pattern.len - 1, &variable))
         return fail_match("读取 setter 位移失败");
 
     const uintptr_t from = setter - match->section_start > MAX_ACCESSOR_DISTANCE
                                ? setter - MAX_ACCESSOR_DISTANCE : match->section_start;
-    for (uintptr_t addr = from; addr + GETTER_PATTERN_LEN <= setter; ++addr) {
-        uint8_t code[GETTER_PATTERN_LEN];
+    for (uintptr_t addr = from; addr + GETTER_PATTERN.len <= setter; ++addr) {
+        uint8_t code[ARRAY_LEN(GETTER_BYTES)];
         if (!proc_read(match->proc, addr, code, sizeof(code))) return fail_match("读取 getter 失败");
-        if (!scan_matches(code, GETTER_PATTERN, GETTER_PATTERN_LEN)) continue;
+        if (!scan_matches(code, &GETTER_PATTERN)) continue;
         uintptr_t other;
-        if (!scan_rip_operand(match->proc, addr, GETTER_PATTERN_LEN - 1, &other))
+        if (!scan_rip_operand(match->proc, addr, GETTER_PATTERN.len - 1, &other))
             return fail_match("读取 getter 位移失败");
         if (other == variable) return (candidate_t){.address = variable};
     }
@@ -98,14 +64,52 @@ static candidate_t resolve_interval(const match_t *match) {
     return frame_variable(match, variable);
 }
 
+// 写入 targetFrameRate 的指令: mov [rip+disp], ecx; ret
 const strategy_t unity_fps_accessor_pair = {
-    "unity/fps/accessor-pair", SETTER_PATTERN, SETTER_PATTERN_LEN, 0, resolve_pair,
+    .id = "unity/fps/accessor-pair",
+    .pattern = PATTERN(0,
+        0x89, 0x0D, WILD, WILD, WILD, WILD, 0xC3,
+    ),
+    .resolve = resolve_pair,
 };
 
+// 同一函数的两条分支加载同一整数，将其转为浮点数并与零、另一上限比较
+// 两次 movd 都有独立的 RIP 位移，不能直接比较位移字节
 const strategy_t unity_fps_frame_limit = {
-    "unity/fps/frame-limit", LIMIT_PATTERN, ARRAY_LEN(LIMIT_PATTERN), 9, resolve_limit,
+    .id = "unity/fps/frame-limit",
+    .pattern = PATTERN(9,
+        0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
+        0x0F, 0x5B, 0xC0,
+        0x0F, 0x2F, 0xC6,
+        0x76, WILD,
+        0x0F, 0x2F, 0xC8,
+        0x77, WILD,
+        0x0F, 0x28, 0xC1,
+        0xEB, WILD,
+        0x66, 0x0F, 0x6E, 0x05, WILD, WILD, WILD, WILD,
+        0x0F, 0x5B, 0xC0,
+        0x0F, 0x2F, 0xF0,
+    ),
+    .resolve = resolve_limit,
 };
 
+// mov eax,[rip+disp] 加载帧率
+// 中间的统计代码不修改 eax，随后判断正值并计算 1.0f / fps
 const strategy_t unity_fps_frame_interval = {
-    "unity/fps/frame-interval", INTERVAL_PATTERN, ARRAY_LEN(INTERVAL_PATTERN), 47, resolve_interval,
+    .id = "unity/fps/frame-interval",
+    .pattern = PATTERN(47,
+        0x8B, 0x05, WILD, WILD, WILD, WILD,
+        0x0F, 0x5B, 0xC9,
+        0xF3, 0x0F, 0x59, 0x0D, WILD, WILD, WILD, WILD,
+        0xF3, 0x0F, 0x58, 0xC8,
+        0xF3, 0x0F, 0x11, 0x4B, WILD,
+        0x85, 0xC0,
+        0x7E, WILD,
+        0xF3, 0x0F, 0x10, 0x0D, WILD, WILD, WILD, WILD,
+        0x66, 0x0F, 0x6E, 0xC0,
+        0x0F, 0x5B, 0xC0,
+        0xF3, 0x0F, 0x5E, 0xC8,
+        0x0F, 0x2F, 0xE1,
+    ),
+    .resolve = resolve_interval,
 };

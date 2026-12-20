@@ -14,16 +14,27 @@ typedef bool (*scan_hit_fn)(const proc_t *proc, uintptr_t section_start, uintptr
 
 // anchor 指定用于快速筛选的固定字节下标，完整匹配仍检查所有非通配字节
 typedef struct {
-    const int16_t *pattern;
+    const int16_t *bytes;
     size_t len;
     size_t anchor;
+} pattern_t;
+
+// 在文件作用域使用，匿名数组具有静态存储期，sizeof 只计算长度
+#define PATTERN(index, ...) {                                         \
+    .bytes = (const int16_t[]){__VA_ARGS__},                          \
+    .len = sizeof((const int16_t[]){__VA_ARGS__}) / sizeof(int16_t),  \
+    .anchor = (index),                                                \
+}
+
+typedef struct {
+    pattern_t pattern;
     scan_hit_fn on_hit;
     void *user;
 } scan_job_t;
 
 bool scan_module_many(const proc_t *proc, const module_t *module, const scan_job_t *jobs, size_t count);
-bool scan_matches(const uint8_t *buf, const int16_t *pattern, size_t len);
-bool scan_module(const proc_t *proc, const module_t *module, const int16_t *pattern, size_t len,
+bool scan_matches(const uint8_t *buf, const pattern_t *pattern);
+bool scan_module(const proc_t *proc, const module_t *module, const pattern_t *pattern,
                  scan_hit_fn on_hit, void *user);
 
 // 区分结构不匹配和读取失败，后者意味着扫描不完整

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "proc.h"
+#include "scan.h"
 
 // 每次匹配独立解析
 // 结构失配可跳过，读取失败则整次定位失败
@@ -27,8 +27,6 @@ static inline candidate_t fail_match(const char *reason) {
 
 typedef struct {
     const char *id;
-    const int16_t *pattern;
-    size_t len;
-    size_t anchor;
+    pattern_t pattern;
     candidate_t (*resolve)(const match_t *match);
 } strategy_t;

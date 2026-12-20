@@ -9,9 +9,9 @@
 // 每次 process_vm_readv 读取的块大小
 static constexpr size_t CHUNK_SIZE = 64 * 1024;
 
-bool scan_matches(const uint8_t *buf, const int16_t *pattern, size_t len) {
-    for (size_t index = 0; index < len; ++index) {
-        if (pattern[index] != WILD && pattern[index] != buf[index]) return false;
+bool scan_matches(const uint8_t *buf, const pattern_t *pattern) {
+    for (size_t index = 0; index < pattern->len; ++index) {
+        if (pattern->bytes[index] != WILD && pattern->bytes[index] != buf[index]) return false;
     }
     return true;
 }
@@ -27,17 +27,18 @@ static bool scan_range(const proc_t *proc, uintptr_t start, uintptr_t end,
         if (!proc_read(proc, pos, buf, size)) return false;
         for (size_t i = 0; i < count; ++i) {
             const scan_job_t *job = &jobs[i];
-            if (size < job->len) continue;
-            const size_t limit = last ? size - job->len + 1 : step;
-            const int byte = job->pattern[job->anchor];
+            const pattern_t *pattern = &job->pattern;
+            if (size < pattern->len) continue;
+            const size_t limit = last ? size - pattern->len + 1 : step;
+            const int byte = pattern->bytes[pattern->anchor];
             size_t offset = 0;
             while (offset < limit) {
                 if (byte != WILD) {
-                    const uint8_t *hit = memchr(buf + offset + job->anchor, byte, limit - offset);
+                    const uint8_t *hit = memchr(buf + offset + pattern->anchor, byte, limit - offset);
                     if (!hit) break;
-                    offset = (size_t)(hit - buf) - job->anchor;
+                    offset = (size_t)(hit - buf) - pattern->anchor;
                 }
-                if (scan_matches(buf + offset, job->pattern, job->len) &&
+                if (scan_matches(buf + offset, pattern) &&
                     !job->on_hit(proc, start, pos + offset, job->user)) return false;
                 ++offset;
             }
@@ -50,8 +51,9 @@ static bool scan_range(const proc_t *proc, uintptr_t start, uintptr_t end,
 bool scan_module_many(const proc_t *proc, const module_t *module, const scan_job_t *jobs, size_t count) {
     size_t longest = 0;
     for (size_t i = 0; i < count; ++i) {
-        if (jobs[i].anchor >= jobs[i].len || jobs[i].len > CHUNK_SIZE) return false;
-        if (jobs[i].len > longest) longest = jobs[i].len;
+        const pattern_t *pattern = &jobs[i].pattern;
+        if (pattern->anchor >= pattern->len || pattern->len > CHUNK_SIZE) return false;
+        if (pattern->len > longest) longest = pattern->len;
     }
     if (!longest) return false;
     const mapping_t *mappings;
@@ -66,9 +68,9 @@ bool scan_module_many(const proc_t *proc, const module_t *module, const scan_job
     return true;
 }
 
-bool scan_module(const proc_t *proc, const module_t *module, const int16_t *pattern, size_t len,
+bool scan_module(const proc_t *proc, const module_t *module, const pattern_t *pattern,
                  scan_hit_fn on_hit, void *user) {
-    const scan_job_t job = {.pattern = pattern, .len = len, .on_hit = on_hit, .user = user};
+    const scan_job_t job = {.pattern = *pattern, .on_hit = on_hit, .user = user};
     return scan_module_many(proc, module, &job, 1);
 }
 

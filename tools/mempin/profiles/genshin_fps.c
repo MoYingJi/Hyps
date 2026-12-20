@@ -13,35 +13,6 @@
 // 目标进程名，同时是进程白名单
 static const char *const PROCS[] = {"YuanShen.exe", "GenshinImpact.exe", nullptr};
 
-// https://github.com/Rukkhadevata123/hutao-minhook-ng/commit/6c3696c8263176f25264853bc6d20c4af8388ea8
-// SetFrameCount 调用点: call; call; cmp eax, 0x1f; setl byte [rip+disp], al; mov rax, [rip+disp]
-static constexpr int16_t FRAME_SET[] = {
-    0xE8, WILD, WILD, WILD, WILD,
-    0xE8, WILD, WILD, WILD, WILD,
-    0x83, 0xF8, 0x1F,
-    0x0F, 0x9C, 0x05, WILD, WILD, WILD, WILD,
-    0x48, 0x8B, 0x05,
-};
-
-// GetFrameCount 调用点，7.3 的读取路径与 setter 独立
-// https://github.com/Rukkhadevata123/hutao-minhook-ng/commit/23a7009872a092befc93297bec636114fe10bfe2
-static constexpr int16_t FRAME_GET[] = {
-    0xE8, WILD, WILD, WILD, WILD,
-    0x0F, 0x57, 0xC0,
-    0xF3, 0x0F, 0x2A, 0xC0,
-    0xF3, 0x0F, 0x10, 0x35,
-};
-
-// https://github.com/everything411/fpsunlock/commit/91401580f86520380448f3fa4a90807764d01c8a
-// CN 7.3: mov ecx, 60; call; 两次 RIP 相对读取; add ecx, -2
-static constexpr int16_t FPS60_PAIR[] = {
-    0xB9, 0x3C, 0x00, 0x00, 0x00,
-    0xE8, WILD, WILD, WILD, WILD,
-    0x8B, 0x0D, WILD, WILD, WILD, WILD,
-    0x48, 0x8B, 0x15, WILD, WILD, WILD, WILD,
-    0x83, 0xC1, 0xFE,
-};
-
 static candidate_t follow_call(const match_t *match, uintptr_t call) {
     static constexpr unsigned MAX_HOPS = 5;
 
@@ -103,16 +74,45 @@ static candidate_t fps60_pair(const match_t *match) {
     return setter_result;
 }
 
+// https://github.com/Rukkhadevata123/hutao-minhook-ng/commit/6c3696c8263176f25264853bc6d20c4af8388ea8
+// SetFrameCount 调用点: call; call; cmp eax, 0x1f; setl byte [rip+disp], al; mov rax, [rip+disp]
 static const strategy_t FRAME_SET_STRATEGY = {
-    "frame-set-classic", FRAME_SET, ARRAY_LEN(FRAME_SET), 14, frame_set,
+    .id = "frame-set-classic",
+    .pattern = PATTERN(14,
+        0xE8, WILD, WILD, WILD, WILD,
+        0xE8, WILD, WILD, WILD, WILD,
+        0x83, 0xF8, 0x1F,
+        0x0F, 0x9C, 0x05, WILD, WILD, WILD, WILD,
+        0x48, 0x8B, 0x05,
+    ),
+    .resolve = frame_set,
 };
 
+// GetFrameCount 调用点，7.3 的读取路径与 setter 独立
+// https://github.com/Rukkhadevata123/hutao-minhook-ng/commit/23a7009872a092befc93297bec636114fe10bfe2
 static const strategy_t FRAME_GET_STRATEGY = {
-    "frame-get-7.3", FRAME_GET, ARRAY_LEN(FRAME_GET), 10, frame_get,
+    .id = "frame-get-7.3",
+    .pattern = PATTERN(10,
+        0xE8, WILD, WILD, WILD, WILD,
+        0x0F, 0x57, 0xC0,
+        0xF3, 0x0F, 0x2A, 0xC0,
+        0xF3, 0x0F, 0x10, 0x35,
+    ),
+    .resolve = frame_get,
 };
 
+// https://github.com/everything411/fpsunlock/commit/91401580f86520380448f3fa4a90807764d01c8a
+// CN 7.3: mov ecx, 60; call; 两次 RIP 相对读取; add ecx, -2
 static const strategy_t FPS60_PAIR_STRATEGY = {
-    "fps60-pair-7.3", FPS60_PAIR, ARRAY_LEN(FPS60_PAIR), 1, fps60_pair,
+    .id = "fps60-pair-7.3",
+    .pattern = PATTERN(1,
+        0xB9, 0x3C, 0x00, 0x00, 0x00,
+        0xE8, WILD, WILD, WILD, WILD,
+        0x8B, 0x0D, WILD, WILD, WILD, WILD,
+        0x48, 0x8B, 0x15, WILD, WILD, WILD, WILD,
+        0x83, 0xC1, 0xFE,
+    ),
+    .resolve = fps60_pair,
 };
 
 static const strategy_t *const STRATEGIES[] = {

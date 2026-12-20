@@ -73,7 +73,7 @@ static bool scan_batch(const proc_t *proc, const module_t *module, const strateg
     for (size_t i = 0; i < count; ++i) {
         const strategy_t *s = strategies[i];
         sets[i] = (candidates_t){.strategy = s, .module = module, .debug = debug};
-        jobs[i] = (scan_job_t){s->pattern, s->len, s->anchor, collect, &sets[i]};
+        jobs[i] = (scan_job_t){.pattern = s->pattern, .on_hit = collect, .user = &sets[i]};
     }
     return scan_module_many(proc, module, jobs, count);
 }

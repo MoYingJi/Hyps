@@ -8,6 +8,7 @@
 #include "../profile.h"
 #include "../proc.h"
 #include "../scan.h"
+#include "../validate.h"
 #include "profiles/all.h"
 
 static candidate_t follow_call(const match_t *match, uintptr_t call) {
@@ -116,6 +117,7 @@ const profile_t profile_genshin_fps = {
     .name = "genshin-fps",
     .desc = "原神帧率上限",
     .procs = ARRAY_VIEW_OF(const char *const, "YuanShen.exe", "GenshinImpact.exe"),
+    .valid_value = fps_plausible,
     .strategies = ARRAY_VIEW_OF(const strategy_t *const,
         &FRAME_SET_STRATEGY,
         &FRAME_GET_STRATEGY,

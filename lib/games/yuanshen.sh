@@ -362,7 +362,7 @@ gi_patch_d3d12_prepare() {
 
     local state_dir="$STATE_DIR/gi-patch-d3d12"
     local cache_dir="$CACHE_DIR/gi-patch-d3d12"
-    mkdir -p "$state_dir" "$cache_dir" || die 1 gi-patch-d3d12 "无法创建状态或缓存目录"
+    mkdir_if_missing "$state_dir" "$cache_dir" || die 1 gi-patch-d3d12 "无法创建状态或缓存目录"
 
     GI_PATCH_D3D12_OFFICIAL="$state_dir/globalgamemanagers_official"
     GI_PATCH_D3D12_MARKER="$state_dir/applied"
@@ -405,7 +405,7 @@ gi_patch_d3d12_prepare() {
             || die 1 gi-patch-d3d12 "无法解析 overlay 目标路径: $ggm_rel_path"
         [ -f "$target_ggm" ] && die 1 gi-patch-d3d12 "目标 globalgamemanagers 文件已存在: $target_ggm"
         path_dirname "$target_ggm" target_dir
-        mkdir -p "$target_dir" || die 1 gi-patch-d3d12 "无法创建 overlay 目标目录: $target_dir"
+        mkdir_if_missing "$target_dir" || die 1 gi-patch-d3d12 "无法创建 overlay 目标目录: $target_dir"
     elif [ "$GI_PATCH_D3D12_MODE" = "in-place" ]; then
         target_ggm="$ggm_path"
     else

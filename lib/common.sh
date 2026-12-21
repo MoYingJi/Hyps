@@ -52,7 +52,7 @@ hyps_main() {
 
     trap cleanup EXIT
 
-    mkdir -p "$TEMP_DIR" || die 1 lifecycle "无法创建临时目录: '$TEMP_DIR'"
+    mkdir_if_missing "$TEMP_DIR" || die 1 lifecycle "无法创建临时目录: '$TEMP_DIR'"
 
     game_fs_set_phase prepare_offline || exit $?
     run_hooks prepare_offline || exit $?

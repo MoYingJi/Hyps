@@ -200,7 +200,7 @@ _init_check_compiler() {
 
 init_check_commands() {
     init_check_cmd_group commands fail "coreutils" "缺少命令" 1 \
-        basename cat chmod chown cp cut date dirname du env head ln ls mkdir mkfifo mktemp mv \
+        cat chmod chown cp cut date dirname du env head ln ls mkdir mkfifo mktemp mv \
         readlink realpath rm rmdir sleep sort stat sync tail tr uname wc
     init_check_command commands fail "find" find "未安装（清除缓存需要）" 1
     init_check_cmd_group commands fail "文本与比较工具" "缺少命令" 1 grep sed awk cmp

@@ -802,7 +802,7 @@ _game_fs_record_session() {
     local pid="${1:-0}" starttime="${2:-0}"
     local file="${GAME_FS[overlay_session_file]}" boot tmp
     IFS= read -r boot < /proc/sys/kernel/random/boot_id || return 1
-    mkdir -p -- "${file%/*}" || return 1
+    mkdir_parent "$file" || return 1
     tmp="$(mktemp "$file.XXXXXX")" || return 1
     if ! printf '%s\t%s\t%s\t%s\n' "${GAME_FS[overlay_backend]}" "$boot" "$pid" "$starttime" > "$tmp" \
         || ! mv -f -- "$tmp" "$file"; then
@@ -891,7 +891,7 @@ game_fs_mount() {
 
     _game_fs_overlay_require_unmounted || return 1
 
-    mkdir -p -- "$mount" "$upper" "$work" || {
+    mkdir_if_missing "$mount" "$upper" "$work" || {
         log_error game-fs "无法创建 overlay 目录: '$mount' / '$upper' / '$work'"
         return 1
     }

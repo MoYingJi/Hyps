@@ -352,6 +352,6 @@ feat_gpu_spoof_prepare() {
     log_debug gpu-spoof "写入层清单：$manifest"
 
     if environment_read GPUSPOOF_LOG log_target && [[ "$log_target" == /* ]]; then
-        mkdir -p "$(dirname -- "$log_target")" || die 1 gpu-spoof "无法创建日志目录：$log_target"
+        mkdir_parent "$log_target" || die 1 gpu-spoof "无法创建日志目录：$log_target"
     fi
 }

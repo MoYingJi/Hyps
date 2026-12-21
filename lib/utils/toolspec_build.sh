@@ -7,6 +7,8 @@ __UTILS_TOOLSPEC_BUILD_SH_LOADED=1
 source "$SCRIPT_DIR/utils/toolspec.sh"
 #shellcheck source=command.sh
 source "$SCRIPT_DIR/utils/command.sh"
+#shellcheck source=path.sh
+source "$SCRIPT_DIR/utils/path.sh"
 
 # 按工具链选择编译器与用户 CFLAGS 后解析 ToolSpec
 # toolspec_runtime_resolve <工具目录> [backend...]
@@ -64,7 +66,7 @@ toolspec_runtime_build() {
         fi
     fi
 
-    mkdir -p "$(dirname "$output")" || return 1
+    mkdir_parent "$output" || return 1
     run_and_log DEBUG "$TOOLSPEC_NAME" "编译命令" \
         "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" \
         "${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_RESULT_LIBS[@]}" \

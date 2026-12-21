@@ -4,6 +4,8 @@
 # 运行时与 development/gen-compile-db.sh 共用; 本文件不依赖日志与配置, 可被单独 source
 
 [[ -n "${__UTILS_TOOLSPEC_SH_LOADED:-}" ]] && return 0
+#shellcheck source=path.sh
+source "${BASH_SOURCE[0]%toolspec.sh}path.sh" || return 1
 __UTILS_TOOLSPEC_SH_LOADED=1
 
 HYPS_DEFAULT_C_STANDARD=gnu23
@@ -19,7 +21,7 @@ toolspec_load() {
     unset "${vars[@]}"
 
     TOOLSPEC_DIR="$dir"
-    TOOLSPEC_NAME="$(basename "$dir")"
+    path_basename "$dir" TOOLSPEC_NAME
     # shellcheck disable=SC2034 # 默认值, spec 可覆盖
     TOOLSPEC_TOOLCHAIN=host
     TOOLSPEC_C_STANDARD="$HYPS_DEFAULT_C_STANDARD"

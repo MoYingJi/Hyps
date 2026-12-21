@@ -5,6 +5,8 @@ __CORE_LOG_SH_LOADED=1
 
 #shellcheck source=console.sh
 source "$SCRIPT_DIR/core/console.sh"
+#shellcheck source=../utils/path.sh
+source "$SCRIPT_DIR/utils/path.sh"
 
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
@@ -33,15 +35,7 @@ log_should_output() {
 
 _log_write_file() {
     if [[ -n "$LOG_FILE" ]]; then
-        local log_path="$LOG_FILE"
-        local log_dir
-        while [[ "$log_path" == */ && "$log_path" != "/" ]]; do
-            log_path="${log_path%/}"
-        done
-        log_dir="${log_path%/*}"
-        [[ -z "$log_dir" ]] && log_dir="/"
-        [[ "$log_dir" == "$log_path" ]] && log_dir="."
-        [[ -d "$log_dir" ]] || mkdir -p "$log_dir" 2>/dev/null
+        mkdir_parent "$LOG_FILE" 2>/dev/null
 
         echo "$1" >> "$LOG_FILE" 2>/dev/null || {
             echo "[log] ERROR: 无法写入日志文件 $LOG_FILE" >&2

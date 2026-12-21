@@ -208,7 +208,7 @@ init_setup_runners() {
         return 0
     fi
 
-    mkdir -p -- "$dst_dir" || die 1 init "无法创建运行器配置目录: '$dst_dir'"
+    mkdir_if_missing "$dst_dir" || die 1 init "无法创建运行器配置目录: '$dst_dir'"
 
     local file base
     for file in "$src_dir"/*.conf; do

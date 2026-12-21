@@ -5,24 +5,8 @@ __UTILS_FS_SH_LOADED=1
 
 #shellcheck source=../core/log.sh
 source "$SCRIPT_DIR/core/log.sh"
-
-path_dirname() {
-    local _path="$1"
-    local -n output="$2"
-
-    while [[ "$_path" == */ && "$_path" != "/" ]]; do
-        _path="${_path%/}"
-    done
-
-    local _dir="${_path%/*}"
-    [[ "$_dir" == "$_path" ]] && _dir="."
-    [[ -z "$_dir" ]] && _dir="/"
-    while [[ "$_dir" == */ && "$_dir" != "/" ]]; do
-        _dir="${_dir%/}"
-    done
-    # shellcheck disable=SC2034 # nameref 输出参数
-    output="$_dir"
-}
+#shellcheck source=path.sh
+source "$SCRIPT_DIR/utils/path.sh"
 
 # load_config 等阶段只登记目录，由 prepare 阶段的 flush_pending_mkdirs 统一创建
 declare -ga PENDING_MKDIRS=()
@@ -34,9 +18,7 @@ defer_mkdir() {
 flush_pending_mkdirs() {
     local dir
     for dir in "${PENDING_MKDIRS[@]}"; do
-        if [[ ! -d "$dir" ]]; then
-            mkdir -p "$dir" || die 1 utils "无法创建目录: '$dir'"
-        fi
+        mkdir_if_missing "$dir" || die 1 utils "无法创建目录: '$dir'"
     done
 }
 
@@ -96,9 +78,7 @@ try_link_dir() {
         rmdir "$dst"
     fi
 
-    local dst_dir
-    path_dirname "$dst" dst_dir
-    mkdir -p "$dst_dir"
+    mkdir_parent "$dst" || return 1
     ln -sn "$src" "$dst"
 }
 

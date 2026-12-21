@@ -57,9 +57,11 @@ output() {
 
 #shellcheck source=../lib/utils/toolspec.sh
 source "$ROOT/lib/utils/toolspec.sh"
+#shellcheck source=../lib/utils/path.sh
+source "$ROOT/lib/utils/path.sh"
 
 for spec in "$ROOT"/tools/*/toolspec.sh; do
-    dir="$(dirname "$spec")"
+    path_dirname "$spec" dir
     toolspec_load "$dir"
 
     if [[ "$TOOLSPEC_TOOLCHAIN" == mingw ]]; then

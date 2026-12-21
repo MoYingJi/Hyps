@@ -36,7 +36,7 @@ feat_userdata_link_prepare() {
     local screenshots_dir
     config_read features.userdata_link.screenshots screenshots_dir
     [[ -n "$screenshots_dir" ]] || die 1 userdata-link "截图目录不能为空"
-    mkdir -p -- "$screenshots_dir" || die 1 userdata-link "无法创建截图目录 '$screenshots_dir'"
+    mkdir_if_missing "$screenshots_dir" || die 1 userdata-link "无法创建截图目录 '$screenshots_dir'"
 
     local rc
     path_plan_collect userdata:screenshot

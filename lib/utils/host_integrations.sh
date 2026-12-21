@@ -5,6 +5,8 @@ __UTILS_HOST_INTEGRATIONS_SH_LOADED=1
 
 #shellcheck source=command.sh
 source "$SCRIPT_DIR/utils/command.sh"
+#shellcheck source=path.sh
+source "$SCRIPT_DIR/utils/path.sh"
 
 declare -ga HOST_INTEGRATION_PATHS=()
 declare -ga HOST_INTEGRATION_MATCHERS=()
@@ -36,7 +38,7 @@ host_integration_with_lock() (
 host_integration_write() {
     local path="$1"
     shift
-    mkdir -p -- "${path%/*}" || return 1
+    mkdir_parent "$path" || return 1
     host_integration_with_lock "$path" _host_integration_write_locked "$path" "$@"
 }
 

@@ -9,6 +9,8 @@ source "$SCRIPT_DIR/core/log.sh"
 source "$SCRIPT_DIR/utils/string.sh"
 #shellcheck source=../utils/cache.sh
 source "$SCRIPT_DIR/utils/cache.sh"
+#shellcheck source=path.sh
+source "$SCRIPT_DIR/utils/path.sh"
 
 # exe-alias: 统一的可执行文件别名目录，供需要给工具换名的 feature 共用
 # 例如 DLL 注入器自定义进程名、替身父进程等
@@ -41,9 +43,10 @@ exe_alias_name_is_valid() {
 
 # 首次使用时清空并重建共享目录，丢弃上次运行遗留的别名
 exe_alias_reset() {
-    local dir
+    local dir base
     dir="$(exe_alias_dir)"
-    [[ "$dir" == "$CACHE_DIR"/bin/* && "$(basename -- "$dir")" == "$EXE_ALIAS_DIRNAME" ]] ||
+    path_basename "$dir" base
+    [[ "$dir" == "$CACHE_DIR"/bin/* && "$base" == "$EXE_ALIAS_DIRNAME" ]] ||
         die 1 exe-alias "别名目录超出缓存目录范围: $dir"
 
     rm -rf -- "$dir" || die 1 exe-alias "无法清理别名目录: $dir"

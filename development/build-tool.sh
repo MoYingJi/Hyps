@@ -40,6 +40,8 @@ die() {
 
 #shellcheck source=../lib/utils/toolspec.sh
 source "$ROOT/lib/utils/toolspec.sh"
+#shellcheck source=../lib/utils/path.sh
+source "$ROOT/lib/utils/path.sh"
 #shellcheck source=../lib/utils/array.sh
 source "$ROOT/lib/utils/array.sh"
 
@@ -122,7 +124,7 @@ build() {
     check_tool "$dir" || return 1
     if (( $# )); then
         shift
-        mkdir -p -- "$(dirname -- "$output")" || return 1
+        mkdir_parent "$output" || return 1
     else
         output="$check_dir/check.exe"
         if [[ ! -v analyzer_support[$TOOLSPEC_TOOLCHAIN] ]]; then

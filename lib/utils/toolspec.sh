@@ -7,6 +7,8 @@
 __UTILS_TOOLSPEC_SH_LOADED=1
 
 HYPS_DEFAULT_C_STANDARD=gnu23
+# 公共构建规则变化且无法从工具输入看出时递增
+HYPS_TOOLSPEC_BUILD_REVISION=1
 
 # toolspec_load <工具目录>
 # 清空上一次的 TOOLSPEC_* 后读取 <工具目录>/toolspec.sh
@@ -108,7 +110,7 @@ _toolspec_expand() {
 }
 
 # toolspec_resolve <CC 数组名> <用户 CFLAGS 数组名> [backend...]
-# 结果: TOOLSPEC_RESULT_CC / _CFLAGS / _SOURCES / _LIBS / _INPUTS
+# 结果: TOOLSPEC_RESULT_CC / _CFLAGS / _SOURCES / _LIBS / _INPUTS / _BACKENDS
 toolspec_resolve() {
     local -n _user_cc="$1" _user_cflags="$2"
     shift 2
@@ -142,16 +144,38 @@ toolspec_resolve() {
     TOOLSPEC_RESULT_SOURCES=("${sources[@]}")
     TOOLSPEC_RESULT_LIBS=("${libs[@]}")
     TOOLSPEC_RESULT_INPUTS=("${sources[@]}" "${deps[@]}")
+    TOOLSPEC_RESULT_BACKENDS=("$@")
 }
 
-# 输出解析结果涉及的全部输入文件内容与 argv, 用作缓存校验和
-toolspec_fingerprint() {
+# 用相对路径和文件摘要表示输入，NUL 分隔记录，避免文件名或内容混淆边界
+_toolspec_source_manifest() (
     local f
+    local -a files=(./toolspec.sh)
     for f in "${TOOLSPEC_RESULT_INPUTS[@]}"; do
-        printf '### %s\n' "$f"
-        cat -- "$f"
+        files+=("./${f#"$TOOLSPEC_DIR"/}")
     done
-    printf '### argv\n'
+    CDPATH='' cd -- "$TOOLSPEC_DIR" || return 1
+    printf '%s\0' "$HYPS_TOOLSPEC_BUILD_REVISION" "$TOOLSPEC_TOOLCHAIN" "$TOOLSPEC_C_STANDARD" \
+        "${#TOOLSPEC_RESULT_BACKENDS[@]}" "${TOOLSPEC_RESULT_BACKENDS[@]}"
+    sha256sum --zero -- "${files[@]}"
+)
+
+# 在 toolspec_resolve 后调用，同一后端组合不受检出路径、用户 CC 和 CFLAGS 影响
+toolspec_source_hash() (
+    set -o pipefail
+    local digest
+    [[ -v 'TOOLSPEC_RESULT_INPUTS[0]' ]] || {
+        echo "未解析工具的构建输入，无法计算源码哈希" >&2
+        return 1
+    }
+    digest="$(_toolspec_source_manifest | sha256sum)" || return 1
+    printf '%s\n' "${digest%% *}"
+)
+
+# 本地构建指纹在源码哈希之上保留实际编译参数和本机路径
+toolspec_fingerprint() {
+    local LC_ALL=C
+    toolspec_source_hash || return 1
     # 转义参数中的空白和换行，保留空参数与参数边界
     printf '%q\n' "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" \
         "${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_RESULT_LIBS[@]}"

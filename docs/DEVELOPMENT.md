@@ -143,3 +143,17 @@ Game Handler 负责 wine 侧的组装，接受一个 nameref 参数，自行获�
 ## 工具开发
 
 `development/gen-compile-db.sh` 为 clangd 生成编译数据库；`gryph-surrogate` 与 `dll-injector` 需要 mingw-w64 交叉编译。修改 xwin-watch 的 `protocols/` XML 后运行 `development/gen-wayland-protocols.sh`，生成的 `generated/` 文件也需要提交。
+
+工具缓存使用三种 SHA256。
+
+- **源码哈希**（`toolspec_source_hash`）覆盖 `toolspec.sh`、所选后端、工具链类型、C 标准，以及解析出的源码和依赖的相对路径与内容。公共构建规则变化且上述输入未变时，递增 `HYPS_TOOLSPEC_BUILD_REVISION`。
+- **构建哈希**（`cache_build_hash`）由本地构建指纹计算。ToolSpec 工具的指纹包含源码哈希、实际编译命令和参数，还可追加本机集成配置。
+- **产物哈希**（`cache_binary_hash`）只计算输出文件内容。`checksums/<名称>.sha256sum` 依次记录构建哈希和产物哈希，两者都匹配才复用缓存。
+
+在仓库根目录可独立计算源码哈希，无需安装编译器。后端按构建顺序显式传入，无后端的工具省略后端参数。
+
+```bash
+source lib/utils/toolspec.sh
+cc=() flags=()
+toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && toolspec_source_hash
+```

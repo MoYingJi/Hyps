@@ -169,7 +169,7 @@ feat_xwin_watch_all_source() {
     local -a backends=()
     mapfile -t backends < <(feat_xwin_watch_enabled_backends)
 
-    toolspec_runtime_fingerprint "$XWIN_WATCH_TOOL" "${backends[@]}"
+    toolspec_runtime_fingerprint "$XWIN_WATCH_TOOL" "${backends[@]}" || return 1
     command_exists kwin_wayland && feat_xwin_watch_kwin_permission_desktop "$output" || echo "kwin not found"
 }
 

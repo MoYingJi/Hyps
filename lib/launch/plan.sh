@@ -81,54 +81,33 @@ launch_plan_runner_target_get() {
 
 # --- LD_PRELOAD 库列表 ---
 
-launch_plan_load_preload() {
-    local -a ld_preload_array=()
+launch_plan_validate_preload_libs() {
     local lib
-    local preload_set=false
-    [[ -v LD_PRELOAD || "${LD_PRELOAD@a}" == *a* ]] && preload_set=true
-
-    if [[ "$preload_set" == true ]] && config_is_explicit env.LD_PRELOAD; then
-        log_debug environment "LD_PRELOAD 已在环境变量中设置，env.LD_PRELOAD 配置项将被忽略"
-    fi
-
-    if [[ "$preload_set" == true ]]; then
-        if [[ "${LD_PRELOAD@a}" == *a* ]]; then
-            ld_preload_array=("${LD_PRELOAD[@]}")
-        else
-            IFS=':' read -ra ld_preload_array <<< "$LD_PRELOAD"
-        fi
-        for lib in "${ld_preload_array[@]}"; do
-            [[ -z "$lib" ]] || launch_plan_ld_preload_append "$lib"
-        done
-    fi
-
-    if [[ "$preload_set" != true ]] && config_is_explicit env.LD_PRELOAD; then
-        local -A preload_result=()
-        config_resolve env.LD_PRELOAD preload_result || return 1
-        if [[ "${preload_result[state]}" != resolved ]]; then
-            log_error config "${preload_result[reason]}"
-            return 1
-        fi
-        if [[ "${preload_result[kind]}" == array ]]; then
-            parse_array "${preload_result[value]}" ld_preload_array || return 1
-        else
-            IFS=':' read -ra ld_preload_array <<< "${preload_result[value]}"
-        fi
-        for lib in "${ld_preload_array[@]}"; do
-            [[ -z "$lib" ]] || launch_plan_ld_preload_append "$lib"
-        done
-    fi
+    local -a libs=()
+    parse_array "$1" libs || return 1
+    for lib in "${libs[@]}"; do
+        [[ -n "$lib" && "$lib" != *' '* && "$lib" != *:* ]] || return 1
+    done
 }
 
-# 输入库应先于 feature 注入的库进入 Launch Plan，避免改变加载顺序
-register_hook load_config launch_plan_load_preload 10
+# 只在正式启动时注入，准备批处理仍继承宿主原有的 LD_PRELOAD
+config_declare launch.ld_preload array --in global,runner,game-instance \
+    --validate launch_plan_validate_preload_libs --description "正式启动时预加载的库，每项不能含空格或冒号"
+env_bind launch.ld_preload LD_PRELOAD --encode colon
+env_reserve LD_PRELOAD
 
 launch_plan_ld_preload_append() {
     LP_LD_PRELOAD+=("$@")
 }
+
 launch_plan_ld_preload_join() {
-    local IFS=':'
-    echo "${LP_LD_PRELOAD[*]}"
+    local base extra IFS=':'
+    environment_read LD_PRELOAD base || base=""
+    extra="${LP_LD_PRELOAD[*]}"
+    if [[ -n "$base" && -n "$extra" ]]; then
+        base+=:
+    fi
+    printf '%s' "$base$extra"
 }
 
 # --- .bat 片段 (append 时以换行衔接) ---

@@ -89,18 +89,19 @@ config_declare plugin.limits.special.count uint --default 1
 #shellcheck source=../environment.sh
 source "$SCRIPT_DIR/environment.sh"
 
-env_declare MY_FEATURE bool --encode bool01 --default false
+config_declare features.example.enabled bool --default false
+env_bind features.example.enabled MY_FEATURE --encode bool01
 config_declare features.example.cache_size size --default 2G
 env_bind features.example.cache_size MY_CACHE_BYTES --encode bytes
 ```
 
-`env_declare NAME type` 声明 `env.NAME` 并绑定同名输出，接受配置声明和绑定选项。`env.*` 默认允许写在 `global,runner,game-instance`。`env_bind <键> <变量名>` 支持 `--encode`、`--when`、`--check file|dir`、`--policy inherit|replace`，绑定与配置自身的条件都必须满足。名称须为合法 shell 变量名；相同绑定可重复注册，不同选项报错。
+全局、runner 和游戏配置中的 `env.NAME` 统一按字符串求值并自动映射到同名变量。名称须为合法 shell 变量名。需要数组、路径或其他类型时，在所属模块声明语义配置，通过 `env_bind <键> <变量名>` 绑定输出。绑定支持 `--encode`、`--when`、`--check file|dir`、`--policy inherit|replace`，绑定与配置自身的条件都必须满足。相同绑定可重复注册，选项冲突时报错。
 
-内置编码器为 `string`、`bool01`、`bytes`、`comma`、`colon`、`semicolon`，后三者要求数组；对应的 `*_list` 还接受已编码字符串，按结构选择编码方式。自定义 `env_encode_<名称>` 接受规范化值、输出变量名、来源键、结构，通过 nameref 写回字符串，只能计算输出。`wine.dll_overrides`、`mangohud.config` 是数组，`env.WINEDLLOVERRIDES` 等使用 `string|array`。
+内置编码器为 `string`、`bool01`、`bytes`、`comma`、`colon`、`semicolon`，后三者要求数组。自定义 `env_encode_<名称>` 接受规范化值、输出变量名、来源键、结构，通过 nameref 写回单个值的编码结果。多个配置项的聚合由 provider 完成。
 
 候选优先级为 **replace 策略 > 已导出的输入环境（含空值）> 显式 env.NAME > 显式语义配置 > 默认值**。仅对最高优先级候选编码和检查路径，同级不同值报错，配置类型仍独立校验。shader cache 目录用 `replace`，使准备、运行与清理使用同一路径，其余绑定默认遵守输入环境优先。
 
-`environment_capture` 在配置与钩子之前保存输入快照；`environment_resolve` 只计算结果，`environment_check` 在准备阶段前检查最终路径。`environment_read <变量> <输出变量>` 对缺失项返回 `1`、显式空值返回 `0`，`environment_source` 查询来源。
+`environment_capture` 在配置与钩子之前保存输入快照；`environment_resolve` 只计算结果，`environment_check` 在准备阶段前检查最终路径。`environment_read <变量> <输出变量>` 优先读取解析结果，未参与解析的变量回退到宿主快照。缺失返回 `1`，显式空值返回 `0`。`environment_source` 按相同顺序查询来源。
 
 `environment_command_get <输出数组> <程序> [参数...]` 要求解析成功，检查路径后组装 `env -- NAME=value ... 程序 参数...`，调用方直接执行，不向当前 shell 导出：
 
@@ -123,11 +124,11 @@ local pid="$!"
 
 作用域覆盖 runner 及其后代，不能缩到单个游戏 exe。Hyps 已继承的输入变量仍属于宿主环境。
 
-动态目标可用 `environment_register_provider <函数>`，解析时通过 `environment_offer` 提供与 `env_bind` 相同的候选；跨变量规则用 `environment_register_finalizer <函数>`。两者也必须无环境导出或激活副作用。
+用 `environment_register_provider <函数>` 注册动态来源。解析时，`environment_offer` 接受与 `env_bind` 相同的参数。`environment_offer_value <变量名> <字符串> <来源> [inherit|default|replace]` 提交已生成的值，默认与显式语义配置同级。使用 `environment_register_finalizer <函数>` 处理选定结果之间的关系。两类函数都不能导出变量或启动功能。
 
-`env.VK_INSTANCE_LAYERS` 接受冒号分隔的字符串或数组。Hyps 按环境优先级选定基础列表。功能可在 `load_config` 中调用 `vulkan_layer_add <层名>`，Hyps 会按登记顺序追加列表中尚未存在的层名。
+`vulkan.instance_layers` 接受数组，`env.VK_INSTANCE_LAYERS` 接受冒号分隔的字符串。Hyps 按环境优先级选定基础列表。功能可在 `load_config` 中调用 `vulkan_layer_add <层名>`，Hyps 会按登记顺序追加列表中尚未存在的层名。
 
-runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按最终优先级统一，同级冲突或最终为空时报错。预设的兜底 ID 应写 `game.umu_id = "umu-default"`，以供游戏覆盖；`env.UMU_ID` 表达优先级更高的环境覆盖。`LD_PRELOAD` 由 Launch Plan 独占管理。
+runner 将 `game.prefix` 绑定到 `runner.prefix_var`，`GAMEID` / `UMU_ID` 按最终优先级统一，同级冲突或最终为空时报错。预设的兜底 ID 应写 `game.umu_id = "umu-default"`，以供游戏覆盖；`env.UMU_ID` 表达优先级更高的环境覆盖。`env_reserve LD_PRELOAD` 让预加载列表参与优先级解析，但从普通命令环境中排除。Launch Plan 在正式启动时将功能注入的库追加到选定列表末尾。
 
 ### 构建设置
 

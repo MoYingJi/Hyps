@@ -16,18 +16,20 @@ config_declare cache.shader.nv_skip_cleanup bool --default true --when cache.sha
 config_declare cache.shader.nv_max_size size --default 10G --when cache.shader.enabled
 config_declare cache.shader.mesa_max_size size --default 10G --when cache.shader.enabled
 
-env_encode_shader_nvidia() { env_encode_string "$1/nvidia" "$2"; }
-env_encode_shader_mesa() { env_encode_string "$1/mesa" "$2"; }
-env_encode_shader_dxvk() { env_encode_string "$1/dxvk" "$2"; }
-env_encode_shader_dxvk_wine() { env_encode_wine_unix_path "$1/dxvk" "$2"; }
-env_encode_shader_vkd3d() { env_encode_string "$1/vkd3d" "$2"; }
+# 重定向开启时接管缓存目录，使准备、运行与清理使用相同路径
+shader_cache_environment_collect() {
+    config_is_true cache.shader.enabled || return 0
+    local root dxvk_wine
+    config_read cache.shader.path root || return 1
+    env_encode_wine_unix_path "$root/dxvk" dxvk_wine || return 1
+    environment_offer_value __GL_SHADER_DISK_CACHE_PATH "$root/nvidia" cache.shader.path replace
+    environment_offer_value MESA_SHADER_CACHE_DIR "$root/mesa" cache.shader.path replace
+    environment_offer_value DXVK_STATE_CACHE_PATH "$root/dxvk" cache.shader.path replace
+    environment_offer_value DXVK_SHADER_CACHE_PATH "$dxvk_wine" cache.shader.path replace
+    environment_offer_value VKD3D_SHADER_CACHE_PATH "$root/vkd3d" cache.shader.path replace
+}
 
-# 缓存重定向开启时由功能接管路径，保持与目录准备和清理一致
-env_bind cache.shader.path __GL_SHADER_DISK_CACHE_PATH --encode shader_nvidia --policy replace
-env_bind cache.shader.path MESA_SHADER_CACHE_DIR --encode shader_mesa --policy replace
-env_bind cache.shader.path DXVK_STATE_CACHE_PATH --encode shader_dxvk --policy replace
-env_bind cache.shader.path DXVK_SHADER_CACHE_PATH --encode shader_dxvk_wine --policy replace
-env_bind cache.shader.path VKD3D_SHADER_CACHE_PATH --encode shader_vkd3d --policy replace
+environment_register_provider shader_cache_environment_collect
 env_bind cache.shader.nv_enabled __GL_SHADER_DISK_CACHE --encode bool01
 env_bind cache.shader.nv_skip_cleanup __GL_SHADER_DISK_CACHE_SKIP_CLEANUP --encode bool01
 env_bind cache.shader.nv_max_size __GL_SHADER_DISK_CACHE_SIZE --encode bytes

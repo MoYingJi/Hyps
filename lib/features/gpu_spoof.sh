@@ -48,17 +48,17 @@ config_declare features.gpu_spoof.log_file path --in game-instance --when featur
 config_declare features.gpu_spoof.dxvk_report_real bool --in game-instance --when features.gpu_spoof.enabled \
     --default false --description "探测唯一可见的 Vulkan GPU，将其真实身份传给 DXGI 和 D3D9"
 
-# 整组传输变量由本次配置生成，空值用于清除继承的字段
-env_bind env.GPUSPOOF_NAME GPUSPOOF_NAME --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_VENDOR_ID GPUSPOOF_VENDOR_ID --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_DEVICE_ID GPUSPOOF_DEVICE_ID --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_SELECT_VENDOR_ID GPUSPOOF_SELECT_VENDOR_ID --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_SELECT_DEVICE_ID GPUSPOOF_SELECT_DEVICE_ID --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_DRIVER_NAME GPUSPOOF_DRIVER_NAME --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_DRIVER_ID GPUSPOOF_DRIVER_ID --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_DRIVER_VERSION GPUSPOOF_DRIVER_VERSION --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_PROC GPUSPOOF_PROC --policy replace --when features.gpu_spoof.enabled
-env_bind env.GPUSPOOF_LOG GPUSPOOF_LOG --policy replace --when features.gpu_spoof.enabled
+# 功能启用时整组接管，空值用于清除继承的字段
+declare -gA _GPU_SPOOF_ENV=()
+
+gpu_spoof_environment_collect() {
+    local name
+    for name in "${!_GPU_SPOOF_ENV[@]}"; do
+        environment_offer_value "$name" "${_GPU_SPOOF_ENV[$name]}" features.gpu_spoof replace
+    done
+}
+
+environment_register_provider gpu_spoof_environment_collect
 
 feat_gpu_spoof_validate_enabled() {
     [[ "$1" == true ]] || return 0
@@ -205,6 +205,7 @@ feat_gpu_spoof_configure_dxvk() {
 }
 
 feat_gpu_spoof_load_config() {
+    _GPU_SPOOF_ENV=()
     config_is_true features.gpu_spoof.enabled || return 0
 
     local preset name="" vendor_id="" device_id="" select_vendor_id="" select_device_id="" driver_name driver_id driver_version process_list log_target identity target_text=""
@@ -253,16 +254,16 @@ feat_gpu_spoof_load_config() {
         off) log_target="" ;;
     esac
 
-    config_override env.GPUSPOOF_NAME "$name"
-    config_override env.GPUSPOOF_VENDOR_ID "$vendor_id"
-    config_override env.GPUSPOOF_DEVICE_ID "$device_id"
-    config_override env.GPUSPOOF_SELECT_VENDOR_ID "$select_vendor_id"
-    config_override env.GPUSPOOF_SELECT_DEVICE_ID "$select_device_id"
-    config_override env.GPUSPOOF_DRIVER_NAME "$driver_name"
-    config_override env.GPUSPOOF_DRIVER_ID "$driver_id"
-    config_override env.GPUSPOOF_DRIVER_VERSION "$driver_version"
-    config_override env.GPUSPOOF_PROC "${process_list%$'\n'}"
-    config_override env.GPUSPOOF_LOG "$log_target"
+    _GPU_SPOOF_ENV[GPUSPOOF_NAME]="$name"
+    _GPU_SPOOF_ENV[GPUSPOOF_VENDOR_ID]="$vendor_id"
+    _GPU_SPOOF_ENV[GPUSPOOF_DEVICE_ID]="$device_id"
+    _GPU_SPOOF_ENV[GPUSPOOF_SELECT_VENDOR_ID]="$select_vendor_id"
+    _GPU_SPOOF_ENV[GPUSPOOF_SELECT_DEVICE_ID]="$select_device_id"
+    _GPU_SPOOF_ENV[GPUSPOOF_DRIVER_NAME]="$driver_name"
+    _GPU_SPOOF_ENV[GPUSPOOF_DRIVER_ID]="$driver_id"
+    _GPU_SPOOF_ENV[GPUSPOOF_DRIVER_VERSION]="$driver_version"
+    _GPU_SPOOF_ENV[GPUSPOOF_PROC]="${process_list%$'\n'}"
+    _GPU_SPOOF_ENV[GPUSPOOF_LOG]="$log_target"
     vulkan_layer_add "$GPU_SPOOF_LAYER_NAME"
 
     if config_is_true features.gpu_spoof.dxvk_report_real; then

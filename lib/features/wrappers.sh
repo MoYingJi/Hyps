@@ -78,15 +78,6 @@ _wrappers_validate_inhibit_what() {
     done
 }
 
-_wrappers_validate_preload_libs() {
-    local lib
-    local -a libs=()
-    parse_array "$1" libs || return 1
-    for lib in "${libs[@]}"; do
-        [[ -n "$lib" && "$lib" != *' '* && "$lib" != *:* ]] || return 1
-    done
-}
-
 config_declare mangohud.enabled bool --default false \
     --description "显示 MangoHud 性能覆盖层，启用 Gamescope 时使用 --mangoapp"
 config_declare mangohud.exe string --default mangohud --when mangohud.enabled \
@@ -124,7 +115,7 @@ config_declare gamemode.wrapper.exe string --default gamemoderun --when gamemode
 config_declare gamemode.ld_preload.enabled bool --default false \
     --description "通过 LD_PRELOAD 为游戏加载 GameMode 库"
 config_declare gamemode.ld_preload.libs array --default '[libgamemode.so, libgamemodeauto.so]' \
-    --when gamemode.ld_preload.enabled --validate _wrappers_validate_preload_libs \
+    --when gamemode.ld_preload.enabled --validate launch_plan_validate_preload_libs \
     --description "写入 LD_PRELOAD 的库，每项为一个库名或路径，不能含空格或冒号"
 
 config_declare inhibit.enabled bool --default false --description "游戏运行期间持有 systemd inhibitor 锁"

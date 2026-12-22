@@ -54,13 +54,11 @@ config_declare dxvk.gpu_identity.dxgi.preset enum --in game-instance \
     --choices "$(gpu_preset_choices)" --description "DXVK 的 DXGI 报告的显卡身份预设"
 config_declare dxvk.gpu_identity.d3d9.preset enum --in game-instance \
     --choices "$(gpu_preset_choices)" --description "DXVK 的 D3D9 报告的显卡身份预设"
-env_declare DXVK_CONFIG string
 
 declare -gA _DXVK_OPTION_LINES=() _DXVK_OPTION_SOURCES=() _DXVK_OPTION_CONFLICTS=()
 
-env_encode_nvapi_drs() {
+_nvapi_drs_collect() {
     local key drs_value
-    local -n result="$2"
     local -a drs_settings=() keys=()
     config_keys keys explicit dxvk.nvapi.drs
     config_read_array dxvk.nvapi.drs.settings drs_settings
@@ -74,8 +72,11 @@ env_encode_nvapi_drs() {
     done < <(printf '%s\n' "${keys[@]}" | LC_ALL=C sort)
 
     local IFS=,
-    #shellcheck disable=SC2034 # 通过 nameref 写回调用方
-    result="${drs_settings[*]}"
+    if (( ${#keys[@]} )); then
+        environment_offer_value DXVK_NVAPI_DRS_SETTINGS "${drs_settings[*]}" "dxvk.nvapi.drs.*"
+    else
+        environment_offer_value DXVK_NVAPI_DRS_SETTINGS "" "dxvk.nvapi.drs.settings 默认值" default
+    fi
 }
 
 # 把单个 dxvk.config 成员格式化成 dxvk.conf 的一行
@@ -206,7 +207,7 @@ dxvk_config_add_option() {
 }
 
 # 汇总用户配置与功能登记，显式环境变量优先于汇总结果
-dxvk_config_finalize() {
+dxvk_config_collect() {
     local key option value line api field preset_used source="" registered_source=""
     local -A options=() preset_options=()
     local -a keys=()
@@ -221,7 +222,7 @@ dxvk_config_finalize() {
         source="dxvk.config.*"
     done
 
-    if [[ -n "${ENV_PRIORITY[DXVK_CONFIG]+exists}" ]] && (( ENV_PRIORITY[DXVK_CONFIG] >= 20 )); then
+    if _dxvk_config_has_input_override || config_is_explicit env.DXVK_CONFIG; then
         return 0
     fi
 
@@ -256,10 +257,8 @@ dxvk_config_finalize() {
     while IFS= read -r option; do
         joined+="${joined:+; }${options[$option]}"
     done < <(printf '%s\n' "${!options[@]}" | LC_ALL=C sort)
-    ENV_OUTPUT[DXVK_CONFIG]="$joined"
-    ENV_SOURCE[DXVK_CONFIG]="$source${registered_source:+${source:+、}$registered_source}"
-    ENV_PRIORITY[DXVK_CONFIG]=20
-    ENV_CHECK[DXVK_CONFIG]=""
+    source+="${source:+${registered_source:+、}}$registered_source"
+    environment_offer_value DXVK_CONFIG "$joined" "$source"
 }
 
 _dxvk_env_load_config() {
@@ -274,15 +273,16 @@ _dxvk_env_load_config() {
     fi
 }
 
-env_bind dxvk.nvapi.drs.settings DXVK_NVAPI_DRS_SETTINGS --encode nvapi_drs
+environment_register_provider _nvapi_drs_collect
 env_bind dxvk.nvapi.vkreflex DXVK_NVAPI_VKREFLEX --encode bool01
 env_bind dxvk.nvapi.gpu_arch DXVK_NVAPI_GPU_ARCH
 env_bind dxvk.config.file DXVK_CONFIG_FILE --encode wine_unix_path
 
-environment_register_finalizer dxvk_config_finalize
+environment_register_provider dxvk_config_collect
 register_hook load_config _dxvk_env_load_config
 
-env_declare VK_INSTANCE_LAYERS 'string|array' --encode colon_list --description "显式启用的 Vulkan 层，按加载顺序列出"
+config_declare vulkan.instance_layers array --in global,runner,game-instance --description "按加载顺序显式启用的 Vulkan 层"
+env_bind vulkan.instance_layers VK_INSTANCE_LAYERS --encode colon
 
 declare -ga _VULKAN_LAYERS=()
 

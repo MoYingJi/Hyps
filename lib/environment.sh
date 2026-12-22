@@ -58,19 +58,6 @@ env_encode_comma() { _env_encode_join "$1" "$2" , "$3" "$4"; }
 env_encode_colon() { _env_encode_join "$1" "$2" : "$3" "$4"; }
 env_encode_semicolon() { _env_encode_join "$1" "$2" ';' "$3" "$4"; }
 
-# 外部变量允许直接使用已编码字符串，数组输入仍须完整解析
-_env_encode_list() {
-    if [[ "$5" == array ]]; then
-        _env_encode_join "$@"
-    else
-        env_encode_string "$1" "$2"
-    fi
-}
-
-env_encode_comma_list() { _env_encode_list "$1" "$2" , "$3" "$4"; }
-env_encode_colon_list() { _env_encode_list "$1" "$2" : "$3" "$4"; }
-env_encode_semicolon_list() { _env_encode_list "$1" "$2" ';' "$3" "$4"; }
-
 environment_valid_name() {
     [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
 }
@@ -132,36 +119,7 @@ env_bind() {
     done
 }
 
-# 声明同名 env 配置并绑定输出，配置类型不再从编码器反推
-env_declare() {
-    [[ $# -ge 2 ]] || die 1 environment "环境声明需要变量名和配置类型"
-    local name="$1" type="$2" has_layers=false
-    shift 2
-    local -a schema_options=() binding_options=()
-    while (( $# )); do
-        case "$1" in
-            --encode | --check | --policy)
-                [[ $# -ge 2 ]] || die 1 environment "环境声明 '$1' 缺少参数"
-                binding_options+=("$1" "$2")
-                shift 2
-                ;;
-            --default | --default-fn | --choices | --when | --validate | --description | --in)
-                [[ $# -ge 2 ]] || die 1 environment "配置声明 '$1' 缺少参数"
-                [[ "$1" != --in ]] || has_layers=true
-                schema_options+=("$1" "$2")
-                shift 2
-                ;;
-            --required) schema_options+=("$1"); shift ;;
-            *) die 1 environment "未知环境声明选项 '$1'" ;;
-        esac
-    done
-    environment_valid_name "$name" || die 1 environment "无效的环境变量名 '$name'"
-    [[ "$has_layers" == true ]] || schema_options+=(--in "global,runner,game-instance")
-    config_declare "env.$name" "$type" "${schema_options[@]}"
-    env_bind "env.$name" "$name" "${binding_options[@]}"
-}
-
-# 被 Launch Plan 等组件管理的变量不参与普通环境导出
+# 参与统一解析，但由调用方决定注入时机
 env_reserve() {
     environment_valid_name "$1" || die 1 environment "无效的环境变量名 '$1'"
     ENV_RESERVED["$1"]=1
@@ -197,7 +155,15 @@ environment_capture() {
 }
 
 _environment_candidate() {
-    local name="$1" rank="$4" id="$_ENV_CANDIDATE_COUNT"
+    local name="$1" rank id="$_ENV_CANDIDATE_COUNT"
+    case "$4" in
+        default) rank=10 ;;
+        inherit) rank=20 ;;
+        env) rank=30 ;;
+        input) rank=40 ;;
+        replace) rank=50 ;;
+        *) die 1 environment "未知环境候选来源 '$4'" ;;
+    esac
     ((_ENV_CANDIDATE_COUNT += 1))
     _ENV_CANDIDATES["$id.value"]="$2"
     _ENV_CANDIDATES["$id.source"]="$3"
@@ -216,9 +182,8 @@ _environment_candidate() {
 _environment_collect_binding() {
     local -n _env_collect_fields="$1"
     local _env_collect_key="${_env_collect_fields[key]}" _env_collect_name="${_env_collect_fields[name]}"
-    local _env_collect_active _env_collect_rank=10
+    local _env_collect_active _env_collect_policy=default
     local -A _env_collect_result=()
-    [[ -z "${ENV_RESERVED[$_env_collect_name]:-}" ]] || return 0
     _ENV_TARGETS["$_env_collect_name"]=1
     if [[ -n "${_env_collect_fields[when]}" ]]; then
         config_test_bool "${_env_collect_fields[when]}" _env_collect_active || return 1
@@ -232,12 +197,12 @@ _environment_collect_binding() {
         needs_game) log_error environment "${_env_collect_result[reason]}"; return 1 ;;
     esac
     if [[ "${_env_collect_result[explicit]}" == true ]]; then
-        _env_collect_rank=20
-        [[ "$_env_collect_key" != env.* ]] || _env_collect_rank=30
+        _env_collect_policy=inherit
+        [[ "$_env_collect_key" != env.* ]] || _env_collect_policy="env"
     fi
-    [[ "${_env_collect_fields[policy]}" != replace ]] || _env_collect_rank=50
+    [[ "${_env_collect_fields[policy]}" != replace ]] || _env_collect_policy=replace
     _environment_candidate "$_env_collect_name" "${_env_collect_result[value]}" \
-        "$_env_collect_key (${_env_collect_result[source]})" "$_env_collect_rank" \
+        "$_env_collect_key (${_env_collect_result[source]})" "$_env_collect_policy" \
         "${_env_collect_fields[encode]}" "$_env_collect_key" "${_env_collect_fields[check]}" "${_env_collect_result[kind]}"
 }
 
@@ -249,6 +214,18 @@ environment_offer() {
     _environment_collect_binding offer_fields
 }
 
+# Provider 提交已经计算好的字符串，沿用普通绑定的优先级和冲突检查
+environment_offer_value() {
+    [[ $# -ge 3 && $# -le 4 ]] || die 1 environment "需要变量名、值、来源和可选的覆盖策略"
+    environment_valid_name "$1" || die 1 environment "无效的环境变量名 '$1'"
+    case "${4-inherit}" in
+        default | inherit | replace) ;;
+        *) die 1 environment "未知环境覆盖策略 '$4'" ;;
+    esac
+    _ENV_TARGETS["$1"]=1
+    _environment_candidate "$1" "$2" "$3" "${4-inherit}" string "" "" scalar
+}
+
 # 先收集全部候选，再编码最终优先级的值，结果不受绑定注册顺序影响
 environment_resolve() {
     [[ "$_ENV_INPUT_READY" == true ]] || environment_capture
@@ -256,19 +233,18 @@ environment_resolve() {
     _ENV_CANDIDATES=() _ENV_TOP_RANK=() _ENV_TOP_IDS=() _ENV_TARGETS=()
     _ENV_CANDIDATE_COUNT=0
     local id field key name fn value source encoder check
-    local -A binding_fields=() handled=()
+    local -A binding_fields=()
     local -a env_keys=()
     for id in "${ENV_BINDING_KEYS[@]}"; do
         for field in key name encode when check policy; do
+            # shellcheck disable=SC2034 # 通过 nameref 传给 _environment_collect_binding
             binding_fields["$field"]="${ENV_BINDINGS[$id.$field]}"
         done
-        handled["${binding_fields[key]}"]=1
         _environment_collect_binding binding_fields || return 1
     done
     config_keys env_keys effective env
     for key in "${env_keys[@]}"; do
         [[ "$key" == env.* ]] || continue
-        [[ -z "${handled[$key]:-}" ]] || continue
         environment_offer "$key" "${key#env.}" || return 1
     done
     for fn in "${ENV_PROVIDERS[@]}"; do
@@ -277,7 +253,7 @@ environment_resolve() {
     done
     for name in "${!_ENV_TARGETS[@]}"; do
         [[ -n "${ENV_INPUT[$name]+exists}" ]] || continue
-        _environment_candidate "$name" "${ENV_INPUT[$name]}" "输入环境 $name" 40 string "" "" scalar
+        _environment_candidate "$name" "${ENV_INPUT[$name]}" "输入环境 $name" input string "" "" scalar
     done
 
     local -A resolved_values=() resolved_sources=() resolved_checks=()
@@ -323,13 +299,20 @@ environment_resolve() {
 
 environment_read() {
     local -n _env_read_out="$2"
-    _env_read_out="${ENV_OUTPUT[$1]-}"
-    [[ -n "${ENV_OUTPUT[$1]+exists}" ]]
+    # 未参与候选解析的宿主变量由子进程继承，保留显式空值
+    _env_read_out="${ENV_OUTPUT[$1]-${ENV_INPUT[$1]-}}"
+    [[ -n "${ENV_OUTPUT[$1]+exists}" || -n "${ENV_INPUT[$1]+exists}" ]]
 }
 
 environment_source() {
     local -n _env_source_out="$2"
-    _env_source_out="${ENV_SOURCE[$1]-未设置}"
+    if [[ -n "${ENV_SOURCE[$1]+exists}" ]]; then
+        _env_source_out="${ENV_SOURCE[$1]}"
+    elif [[ -n "${ENV_INPUT[$1]+exists}" ]]; then
+        _env_source_out="输入环境 $1"
+    else
+        _env_source_out="未设置"
+    fi
 }
 
 # 检查最终值的操作要求，解析和查询本身不会创建目录
@@ -362,6 +345,7 @@ environment_command_get() {
     local _env_command_name
     local -a _env_command_values=()
     for _env_command_name in "${!ENV_OUTPUT[@]}"; do
+        [[ -z "${ENV_RESERVED[$_env_command_name]:-}" ]] || continue
         _env_command_values+=("$_env_command_name=${ENV_OUTPUT[$_env_command_name]}")
         log_debug environment "命令环境 $_env_command_name=${ENV_OUTPUT[$_env_command_name]} (${ENV_SOURCE[$_env_command_name]})"
     done

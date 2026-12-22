@@ -77,9 +77,31 @@ game.args = ["--log", "${path.state}/${game.name}.log"]
 
 双引号内支持 `\\`、`\"`、`\n`、`\t`、`\r`、`\b`、`\f`、`\$`，未知转义和未闭合的引号会报出原文件和行号。`"\${path.data}"` 得到字面量 `${path.data}`。单引号按原样保留，旧配置中的 Windows 路径和注册表键可改用单引号，例如 `'C:\Games\Test\'`。无引号的值按字面读取，行尾的 `#` 用于注释。
 
-`wine.dll_overrides`、`mangohud.config` 现在要求数组，例如 `wine.dll_overrides = ["winemenubuilder.exe=d"]`。`env.WINEDLLOVERRIDES`、`env.MANGOHUD_CONFIG` 仍可使用已编码的字符串。
+### 环境变量
 
-环境变量通常按「启动 Hyps 时已导出的值 > 显式 `env.NAME` > 语义配置 > 默认值」选择，着色器缓存重定向开启后会接管缓存目录。配置生成的环境只传给游戏 runner 及其子进程；需要同一 Wine 环境的准备批处理也会继承，宿主工具继续使用原始环境。
+`env.NAME` 只接受字符串。模板和引号仍按通用配置语法处理，Hyps 不再转换布尔值、检查数字、展开 `~` 或查找 Proton。迁移时，将需要数字开关的值改成 `1` 或 `0`，例如 `env.PROTON_ENABLE_WAYLAND = 1`。写成 `false` 会传入字面字符串 `false`。
+
+需要 Hyps 拼接列表时，把原来的 `env.*` 数组移到下表的配置项。也可直接写已拼好的字符串，例如 `env.VKD3D_CONFIG = "dxr,descriptor_heap"`。
+
+| 数组配置 | 环境变量 | 分隔符 |
+| --- | --- | --- |
+| `vkd3d.config` | `VKD3D_CONFIG` | 逗号 |
+| `mangohud.config` | `MANGOHUD_CONFIG` | 逗号 |
+| `wine.dll_overrides` | `WINEDLLOVERRIDES` | 分号 |
+| `pressure_vessel.filesystems_rw` | `PRESSURE_VESSEL_FILESYSTEMS_RW` | 冒号 |
+| `vulkan.instance_layers` | `VK_INSTANCE_LAYERS` | 冒号 |
+| `launch.ld_preload` | `LD_PRELOAD` | 冒号 |
+
+需要展开路径并检查文件时，使用 `mangohud.configfile` 或 `mangohud.presetsfile`。直接调用 Proton 时，可在 runner 预设中这样设置，Hyps 会查找 Proton 并将 Steam 目录传给 `STEAM_COMPAT_CLIENT_INSTALL_PATH`。
+
+```ini
+runner.protonpath = "dwproton"
+runner.args = ["waitforexitandrun"]
+runner.prefix_var = "STEAM_COMPAT_DATA_PATH"
+runner.steam_client_path = "~/.local/share/Steam"
+```
+
+环境变量通常按「启动 Hyps 时已导出的值 > 显式 `env.NAME` > 语义配置 > 默认值」选择。着色器缓存重定向和 GPU Spoof 启用时会接管各自的目录或传输变量。配置生成的环境只传给 runner 及其子进程。单独运行的准备批处理也会继承这份环境，但游戏的预加载库只在正式启动时注入。
 
 配置声明的开发接口见 [配置系统](CONFIGURATION.md)。
 

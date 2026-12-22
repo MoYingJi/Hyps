@@ -52,6 +52,7 @@ config_declare path.runtime path --in global --default-fn _config_default_runtim
 
 config_declare runner.name string --in global,game-instance --description "运行器预设名称，空值表示不使用预设"
 config_declare runner.exe string --in runner,game-instance --description "运行器命令，启动时可由 Proton 路径派生"
+config_declare runner.steam_client_path path --in runner,game-instance --description "直接调用 Proton 时使用的 Steam 客户端目录"
 config_declare runner.protonpath string --in runner,game-instance --description "Proton 名称或目录"
 config_declare runner.args args --in runner,game-instance --default '[]' --description "运行器参数"
 config_declare runner.prefix_var string --in runner,game-instance --default WINEPREFIX --description "接收游戏前缀的环境变量"

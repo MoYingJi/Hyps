@@ -42,8 +42,8 @@ _config_parse_file() {
         # 跳过空行和注释
         [[ -z "$line" || "$line" == \#* ]] && continue
 
-        # 解析节标题 [section] 或 [section.subsection]
-        if [[ -z "$pending_key" && "$line" =~ ^\[([^\]]+)\]$ ]]; then
+        # [section.subsection] 设置键名前缀，[] 清除前缀
+        if [[ -z "$pending_key" && "$line" =~ ^\[([^\]]*)\][[:space:]]*(#.*)?$ ]]; then
             current_section="${BASH_REMATCH[1]}"
             # 去除节名称中的空白
             current_section="${current_section#"${current_section%%[![:space:]]*}"}"

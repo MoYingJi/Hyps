@@ -58,6 +58,23 @@
 
 默认值只补缺失的配置，显式空值、`false` 和空数组不会被默认值覆盖。布尔值拼写错误、未闭合数组等会报错，路径中的相对路径以项目根目录为基准，`path` 类型可用 `~` 或 `~/` 表示家目录。
 
+### 配置节
+
+用 `[前缀]` 为后续键指定共同前缀，用 `[]` 返回根配置。新节会替换旧前缀，空行和注释不会结束配置节。
+
+例如，从 Wiki 复制单条 DRS 设置时，可以直接把 `key=value` 粘贴到 `[dxvk.nvapi.drs]` 下。游戏配置可以只覆盖其中一项，其他项沿用全局设置。
+
+```ini
+[dxvk.nvapi.drs]
+ngx_dlss_sr_override_render_preset_selection=render_preset_m
+ngx_dlss_fg_override_render_preset_selection=render_preset_b
+[] # 返回根配置
+
+env.PROTON_DLSS_INDICATOR = 1
+```
+
+如果复制的是逗号分隔的整串设置，在节外写 `env.DXVK_NVAPI_DRS_SETTINGS = "ngx_dlss_sr_override=on,ngx_dlss_fg_override=on"`。这会覆盖所有逐项设置。旧的 `dxvk.nvapi.drs.settings` 数组仍可用，避免在数组和配置节中重复指定同一项。
+
 ### 模板与转义
 
 双引号内的 `${配置键}` 引用可用的标量配置，例如 `${game.install_dir}`。同一个文件里可以引用写在后面的键。`${game.name}` 对应 `run` 命令的参数，也就是游戏配置文件名去掉 `.conf`。`${env.NAME}` 读取配置中的 runner 环境值。含模板的启动参数用数组写，每个元素展开后仍是一个参数。

@@ -5,6 +5,7 @@
 # 编译共享库，使用 pthread_once 初始化层的配置
 
 TOOLSPEC_TOOLCHAIN=host
+TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)
 TOOLSPEC_SOURCES=(vk_gpuspoof.c)
 TOOLSPEC_CFLAGS=(-fPIC -shared -pthread)
 TOOLSPEC_REQUIRED_HEADERS=(vulkan/vulkan.h vulkan/vk_layer.h)

@@ -2,12 +2,13 @@
 
 # 生成 Wayland 协议的客户端文件
 # 实际运行时不用这个, 这些文件会被提交到 git, 有变动再用
+# 可指定输出目录，供 CI 在空目录中重新生成并比较
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROTOCOL_DIR="$ROOT/tools/xwin-watch/protocols"
-GENERATED_DIR="$ROOT/tools/xwin-watch/generated"
+GENERATED_DIR="${1:-$ROOT/tools/xwin-watch/generated}"
 
 if ! command -v wayland-scanner >/dev/null 2>&1; then
     echo "wayland-scanner 未安装" >&2

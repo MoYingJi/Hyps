@@ -157,3 +157,19 @@ source lib/utils/toolspec.sh
 cc=() flags=()
 toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && toolspec_source_hash
 ```
+
+### CI 和预构建工具
+
+[`Tools`](../.github/workflows/tools.yml) 在同一个任务中依次运行 GCC 和 Clang 的 `development/build-tool.sh --all`、编译数据库检查、Wayland 协议重新生成和目录比较。单项失败会继续检查，最后汇总结果。PR 只运行检查。检查使用 Arch Linux 的当前工具链，升级 `wayland-scanner` 也可能产生需要审核的差异。
+
+在 `main` 上推送或手动运行时，检查全部通过后，CI 用 GCC 或 MinGW GCC 和 `-O2 -Wall -Wextra` 运行 `development/build-tool.sh --prebuilt dist`。`dist` 必须是新目录。只有独立的发布任务有仓库写权限，它通过 [GitHub 构建证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) 签署并验证二进制文件名和 SHA256，无需配置签名私钥。
+
+每个工具在 `toolspec.sh` 中声明分发设置。
+
+- `TOOLSPEC_PREBUILT=true` 启用预构建，默认关闭。目前只启用了 `dll-injector` 和 `gryph-surrogate`。
+- `TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)` 列出相对仓库根目录的许可证和版权声明文件。启用预构建后至少声明一个文件，文件内容参与源码哈希，打包时按原文件名复制到 `licenses/`。
+- Linux 动态链接产物还需声明 `TOOLSPEC_PREBUILT_GLIBC`，例如 `2.38`，以及 `TOOLSPEC_PREBUILT_LIBS` 中除 `libc.so.6` 外允许直接依赖的库名。构建时用 `readelf` 检查 glibc 符号版本上限和直接依赖。声明基线不会改变编译环境，支持旧系统需要用相应的 sysroot 构建并在目标环境测试。当前只打包全部声明后端均可用的组合。
+
+在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`，从 `TOOLSPEC_RESULT_ARCHIVE` 和 `TOOLSPEC_RESULT_BINARY` 取得下载包名和包内文件名。两者由工具目录名、目标平台、所选后端和源码哈希确定，与 feature 指定的本地缓存名、进程别名无关。
+
+`prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已有附件不覆盖。标签指向首次创建的位置，每个包内有对应的 `SOURCE.txt` 和 `attestation.json`。发布结束时仅当前 `main` 对应的任务清理本次涉及的工具、平台和变体。每组保留近 60 天内上传的版本、最新 5 个版本和当前版本的并集，只删除 GitHub Actions 上传且符合命名规则的旧附件。

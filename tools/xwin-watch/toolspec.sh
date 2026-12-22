@@ -4,6 +4,16 @@
 # xwin-watch: 窗口监控工具 (见 lib/shared/xwin_watch.sh)
 # 后端由运行时配置或 pkg-config 决定; 这里只描述每个后端的输入
 
+# 协议文件保留上游的版权和许可声明
+TOOLSPEC_LICENSES=(
+    licenses/GPL-3.0-only.txt
+    licenses/LGPL-2.1-or-later.txt
+    tools/xwin-watch/protocols/ext-foreign-toplevel-list-v1.xml
+    tools/xwin-watch/protocols/plasma-window-management.xml
+    tools/xwin-watch/protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+)
+TOOLSPEC_PREBUILT_LIBS=(libX11.so.6 libwayland-client.so.0)
+
 TOOLSPEC_SOURCES=(xwin-watch.c)
 TOOLSPEC_INCLUDES=(.)
 TOOLSPEC_DEPS=(

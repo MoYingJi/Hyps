@@ -1,0 +1,235 @@
+name: Tools
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    check:
+        name: 工具检查
+        runs-on: ubuntu-24.04
+        container: archlinux:base-devel
+        outputs:
+            artifact: ${{ steps.upload.outputs.artifact-id }}
+        steps:
+            -   name: 安装工具链和开发依赖
+                run: |
+                    pacman -Syu --noconfirm --needed git jq clang lld mingw-w64-gcc libx11 wayland vulkan-headers
+            -   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    persist-credentials: false
+
+            -   name: GCC + MinGW GCC
+                id: gcc
+                continue-on-error: true
+                env:
+                    HYPS_CC: gcc
+                    HYPS_MINGW_CC: x86_64-w64-mingw32-gcc
+                run: development/build-tool.sh --all
+
+            -   name: Clang + MinGW Clang
+                id: clang
+                continue-on-error: true
+                env:
+                    HYPS_CC: clang
+                run: |
+                    libgcc=$(x86_64-w64-mingw32-gcc -print-libgcc-file-name)
+                    test -f "$libgcc"
+                    export HYPS_MINGW_CC="clang --target=x86_64-w64-windows-gnu -L${libgcc%/*}"
+                    development/build-tool.sh --all
+
+            -   name: 编译数据库
+                id: database
+                continue-on-error: true
+                run: |
+                    development/gen-compile-db.sh
+                    jq -e 'type == "array" and length > 0 and all(.[];
+                        (.arguments | length > 1) and .arguments[-1] == .file
+                    )' compile_commands.json
+                    # 两个窗口后端都应被发现，不能静默漏掉某个工具或源文件
+                    find "$PWD/tools" -name '*.c' -type f | sort > "$RUNNER_TEMP/expected"
+                    jq -r '.[].file' compile_commands.json | sort > "$RUNNER_TEMP/actual"
+                    diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+
+            -   name: Wayland 协议
+                id: wayland
+                continue-on-error: true
+                run: |
+                    wayland-scanner --version
+                    development/gen-wayland-protocols.sh "$RUNNER_TEMP/generated"
+                    diff -ru tools/xwin-watch/generated "$RUNNER_TEMP/generated"
+
+            -   name: 汇总检查结果
+                if: ${{ !cancelled() }}
+                env:
+                    GCC: ${{ steps.gcc.outcome }}
+                    CLANG: ${{ steps.clang.outcome }}
+                    DATABASE: ${{ steps.database.outcome }}
+                    WAYLAND: ${{ steps.wayland.outcome }}
+                run: |
+                    {
+                        echo '| 检查 | 结果 |'
+                        echo '| --- | --- |'
+                        echo "| GCC | $GCC |"
+                        echo "| Clang | $CLANG |"
+                        echo "| 编译数据库 | $DATABASE |"
+                        echo "| Wayland | $WAYLAND |"
+                    } | tee -a "$GITHUB_STEP_SUMMARY"
+                    [[ $GCC == success && $CLANG == success && $DATABASE == success && $WAYLAND == success ]]
+
+            -   name: 按 ToolSpec 预构建并收集许可证
+                id: prebuilt
+                if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+                env:
+                    HYPS_CC: gcc
+                    HYPS_CFLAGS: -O2 -Wall -Wextra
+                    HYPS_MINGW_CC: x86_64-w64-mingw32-gcc
+                    HYPS_MINGW_CFLAGS: -O2 -Wall -Wextra
+                run: |
+                    development/build-tool.sh --prebuilt dist
+                    if compgen -G 'dist/*' > /dev/null; then
+                        echo 'enabled=true' >> "$GITHUB_OUTPUT"
+                    fi
+            -   id: upload
+                if: steps.prebuilt.outputs.enabled == 'true'
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+                with:
+                    name: prebuilt-${{ github.run_attempt }}
+                    path: dist/
+                    if-no-files-found: error
+                    retention-days: 3
+
+    publish:
+        name: 签名并发布缺失的工具
+        needs: check
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.outputs.artifact != ''
+        runs-on: ubuntu-24.04
+        concurrency:
+            group: prebuilt-tools
+            queue: max
+        permissions:
+            contents: write
+            id-token: write
+            attestations: write
+        env:
+            GH_REPO: ${{ github.repository }}
+        # 不检出或执行仓库脚本，签名任务只处理只读构建任务交付的文件
+        steps:
+            -   uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    artifact-ids: ${{ needs.check.outputs.artifact }}
+                    merge-multiple: true
+                    path: dist
+            -   name: 查找待发布版本
+                id: prepare
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                working-directory: dist
+                run: |
+                    if id=$(gh release view prebuilt-tools --json databaseId --jq .databaseId); then
+                        gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" \
+                            --jq '.[] | select(.state == "uploaded") | .name' > existing
+                    else
+                        : > existing
+                        echo 'create=true' >> "$GITHUB_OUTPUT"
+                    fi
+                    : > SHA256SUMS
+                    : > current
+                    shopt -s nullglob
+                    for file in *.exe *.bin *.so; do
+                        [[ $file =~ ^[a-z0-9][a-z0-9-]*-(windows-x86_64|linux-x86_64-glibc[0-9]+\.[0-9]+)(-[a-z0-9_]+)*-[0-9a-f]{64}\.(exe|bin|so)$ ]]
+                        [[ -s $file && ! -L $file && -d ${file%.*}/licenses ]]
+                        archive="${file%.*}.tar.gz"
+                        echo "$archive" >> current
+                        if grep -Fxq "$archive" existing; then
+                            echo "已发布 $file" | tee -a "$GITHUB_STEP_SUMMARY"
+                        else
+                            sha256sum -- "$file" >> SHA256SUMS
+                        fi
+                    done
+                    test -s current
+                    if [[ -s SHA256SUMS ]]; then echo 'pending=true' >> "$GITHUB_OUTPUT"; fi
+            -   name: 签署包含文件名和 SHA256 的构建证明
+                if: steps.prepare.outputs.pending == 'true'
+                id: attest
+                uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+                with:
+                    subject-checksums: dist/SHA256SUMS
+            -   name: 发布前逐个验证签名和来源
+                if: steps.prepare.outputs.pending == 'true'
+                working-directory: dist
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                    BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+                run: |
+                    cp "$BUNDLE" attestation.json
+                    sha256sum --check SHA256SUMS
+                    while read -r hash file; do
+                        gh attestation verify "$file" -R "$GH_REPO" --bundle attestation.json \
+                            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+                            --signer-workflow "$GH_REPO/.github/workflows/tools.yml" \
+                            --deny-self-hosted-runners --format json |
+                            jq -e --arg file "$file" --arg hash "$hash" \
+                                'any(.[].verificationResult.statement.subject[]; .name == $file and .digest.sha256 == $hash)'
+                    done < SHA256SUMS
+            -   name: 每个版本独立打包，不覆盖已有附件
+                if: steps.prepare.outputs.pending == 'true'
+                working-directory: dist
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                    CREATE_RELEASE: ${{ steps.prepare.outputs.create }}
+                run: |
+                    echo "$GITHUB_SERVER_URL/$GH_REPO/archive/$GITHUB_SHA.tar.gz" > SOURCE.txt
+                    if [[ $CREATE_RELEASE == true ]]; then
+                        gh release create prebuilt-tools --target "$GITHUB_SHA" --prerelease --latest=false \
+                            --title 'Prebuilt tools' --notes '按工具和源码 SHA256 追加。每个包内含 GitHub 构建证明、许可证和对应的源码链接。'
+                    fi
+                    while read -r _ file; do
+                        archive="${file%.*}.tar.gz"
+                        # Actions 中转文件会丢失可执行位
+                        if [[ $file == *.bin ]]; then chmod 755 "$file"; fi
+                        tar -czf "$archive" "$file" attestation.json SOURCE.txt -C "${file%.*}" licenses
+                        gh release upload prebuilt-tools "$archive"
+                        echo "已发布 $archive" | tee -a "$GITHUB_STEP_SUMMARY"
+                    done < SHA256SUMS
+
+            -   name: 按工具、平台和变体清理历史附件
+                working-directory: dist
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: |
+                    # 旧任务和手动重跑的旧提交无法代表当前 main，留给下一次发布清理
+                    head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+                    if [[ $head != "$GITHUB_SHA" ]]; then exit 0; fi
+
+                    # 先收齐所有分页，避免边删边翻页漏掉附件
+                    id=$(gh release view prebuilt-tools --json databaseId --jq .databaseId)
+                    gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" |
+                        jq -sr --rawfile current current '
+                            def group_key: sub("-[0-9a-f]{64}\\.tar\\.gz$"; "");
+                            ($current | split("\n") | map(select(length > 0))) as $keep |
+                            ($keep | map(group_key)) as $groups |
+                            (now - 60 * 86400) as $cutoff |
+                            add | map(select(.state == "uploaded" and .uploader.login == "github-actions[bot]")
+                                | .name as $name | ($name | group_key) as $key
+                                | select($name != $key and ($groups | index($key)) != null)) |
+                            group_by(.name | group_key)[] |
+                            sort_by(.created_at, .id) | reverse | .[5:][] |
+                            .name as $name |
+                            select((.created_at | fromdateiso8601) < $cutoff and ($keep | index($name)) == null) |
+                            [.id, .name] | @tsv
+                        ' > expired
+                    while read -r asset name; do
+                        [[ $asset =~ ^[0-9]+$ ]]
+                        gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset"
+                        echo "已清理 $name" | tee -a "$GITHUB_STEP_SUMMARY"
+                    done < expired

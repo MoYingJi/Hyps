@@ -6,6 +6,7 @@
 # 每个 profile 描述一个游戏的进程名和地址定位方式
 # 咕咕咕中 计划取代 tools/fpsunlock
 
+TOOLSPEC_LICENSES=(licenses/MIT-mempin.txt)
 TOOLSPEC_SOURCES=(
     mempin.c
     proc.c

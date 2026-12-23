@@ -6,7 +6,7 @@ source "$SCRIPT_DIR/modules.sh"
 source "$SCRIPT_DIR/utils/host_integrations.sh"
 
 help_cleanup_host_integrations() {
-    printf '%s\n' "用法: _Hyps cleanup host-integrations [--dry-run]" \
+    printf '%s\n' "用法: hyps cleanup host-integrations [--dry-run]" \
         "  清理 Hyps 生成的 Vulkan 层清单和 KWin 桌面条目，执行前确认"
 }
 

@@ -1,11 +1,4 @@
 #!/usr/bin/bash
 
-# Hyps 命令行入口
-
-#shellcheck source=../lib/bootstrap.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh" || exit $?
-
-#shellcheck source=../lib/commands/_dispatch.sh
-source "$SCRIPT_DIR/commands/_dispatch.sh" || exit $?
-
-dispatch "$@"
+# 兼容旧启动脚本
+exec "$(dirname -- "${BASH_SOURCE[0]}")/../hyps" "$@"

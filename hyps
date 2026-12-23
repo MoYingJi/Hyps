@@ -1,0 +1,14 @@
+#!/usr/bin/bash
+
+# 支持将入口软链接到 PATH 中
+entry="${BASH_SOURCE[0]}"
+if [[ -L "$entry" ]]; then
+    entry="$(realpath -- "$entry")" || exit 1
+fi
+
+#shellcheck source=lib/bootstrap.sh
+source "$(dirname -- "$entry")/lib/bootstrap.sh" || exit $?
+#shellcheck source=lib/commands/_dispatch.sh
+source "$SCRIPT_DIR/commands/_dispatch.sh" || exit $?
+
+dispatch "$@"

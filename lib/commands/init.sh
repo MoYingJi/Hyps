@@ -30,9 +30,9 @@ help_init() {
   -h, --help            显示本帮助
 
 示例:
-  ./init.sh
-  ./init.sh endfield
-  ./init.sh --check
+  ./hyps init
+  ./hyps init endfield
+  ./hyps init --check
 EOF
 }
 
@@ -51,10 +51,10 @@ _init_run_check() {
 
 _init_print_manual_hint() {
     printf '\n  下一步:\n'
-    printf '    1. ./init.sh <游戏名>                     # 复制示例配置\n'
+    printf '    1. ./hyps init <游戏名>    # 复制示例配置\n'
     printf '    2. 编辑 %s/games/<游戏名>.conf\n' "$CONFIG_DIR"
     printf '        修改 game.exe 与 runner.name\n'
-    printf '    3. ./scripts/<对应脚本>.sh                 # 启动游戏\n'
+    printf '    3. ./hyps run <游戏名>     # 启动游戏\n'
 }
 
 command_init() {
@@ -117,13 +117,13 @@ command_init() {
     elif [[ -t 0 ]]; then
         _init_select_games "$force"
     else
-        printf '\n  非交互环境：使用 ./init.sh <游戏名> 复制对应的示例配置\n'
+        printf '\n  非交互环境：使用 ./hyps init <游戏名> 复制对应的示例配置\n'
         _init_print_manual_hint
     fi
 
     printf '\n%s\n' "$(style_quote bold "[Hyps] 完成")"
     printf '  配置目录: %s\n' "$CONFIG_DIR"
-    printf '  查看状态: ./scripts/_Hyps game list\n'
+    printf '  查看状态: ./hyps game list\n'
 
     return "$check_status"
 }

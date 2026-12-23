@@ -33,7 +33,7 @@ features.gpu_spoof.select_device_id = "0x2860"
 | --- | --- | --- | --- |
 | `features.gpu_spoof.enabled` | bool | `false` | 总开关 |
 | `features.gpu_spoof.proc` | array | `game.exe` 的文件名 | 非空的进程文件名列表，显式设置时覆盖默认值。匹配完整文件名，ASCII 字母忽略大小写 |
-| `features.gpu_spoof.preset` | enum | — | 内置显卡型号预设，可选值用 `_Hyps config schema` 查看 |
+| `features.gpu_spoof.preset` | enum | — | 内置显卡型号预设，可选值用 `./hyps config schema` 查看 |
 | `features.gpu_spoof.name` | string | 预设提供或保留真实值 | 非空设备名，最多 255 字节 |
 | `features.gpu_spoof.vendor_id` / `device_id` | string | 预设提供或保留真实值 | 成对填写，格式为带 `0x` 前缀的一至四位十六进制数 |
 | `features.gpu_spoof.select_vendor_id` / `select_device_id` | string | 伪装全部设备 | 成对填写，只伪装真实 PCI ID 与之匹配的显卡，见下文「多显卡」 |
@@ -60,7 +60,7 @@ features.gpu_spoof.select_device_id = "0x2860"
 
 ```bash
 # 配置能否通过检查
-_Hyps config check <游戏名>
+./hyps config check <游戏名>
 
 # 启动后在 stderr 查看日志。选择 file 时可读取默认日志路径
 cat "${XDG_DATA_HOME:-$HOME/.local/share}/hypsc/gpu-spoof/gpuspoof.log"

@@ -54,11 +54,11 @@
 
 ## 依赖
 
-Hyps 需要 x86_64 Linux 和 Bash 4.4 或更新版本。进入项目目录后，运行 `./init.sh --check` 查看环境检查结果。Proton 和启动环境的选择见 [Runner](#runner)。
+Hyps 需要 x86_64 Linux 和 Bash 4.4 或更新版本。进入项目目录后，运行 `./hyps init --check` 查看环境检查结果。Proton 和启动环境的选择见 [Runner](#runner)。
 
 ### 可选功能的额外依赖
 
-编译器需要支持 `./init.sh --check` 中显示的 C 标准。
+编译器需要支持 `./hyps init --check` 中显示的 C 标准。
 
 - **宿主 C 工具**需要宿主 C 编译器。编译 Vulkan 显卡伪装层还需要 Vulkan 开发头文件（`vulkan-headers`）。
 - **终末地替身和 DLL 注入器**需要 MinGW-w64 交叉编译器，默认使用 `x86_64-w64-mingw32-gcc`。

@@ -279,16 +279,11 @@ _init_runner_names() {
 
 _init_print_game_next_steps() {
     local slug="$1"
-    local launcher
 
     printf '\n  还需要编辑 %s：\n' "$CONFIG_DIR/games/$slug.conf"
     printf '    game.exe    = 游戏可执行文件的绝对路径\n'
     printf '    runner.name = 运行器，可选: %s\n' "$(_init_runner_names)"
 
-    if launcher="$(init_find_launcher_script "$slug")"; then
-        printf '  配置完成后运行: %s\n' "$(_init_short_path "$launcher")"
-    else
-        printf '  配置完成后运行: ./scripts/_Hyps run %s\n' "$slug"
-    fi
-    printf '  查看状态: ./scripts/_Hyps game list\n'
+    printf '  配置完成后运行: ./hyps run %s\n' "$slug"
+    printf '  查看状态: ./hyps game list\n'
 }

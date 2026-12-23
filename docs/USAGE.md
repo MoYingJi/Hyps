@@ -5,24 +5,24 @@
 安装[依赖和 Runner](README.md#依赖) 后，在项目根目录运行以下命令。示例使用终末地。
 
 ```bash
-./init.sh endfield
+./hyps init endfield
 # 编辑 config/games/endfield.conf，设置 game.exe 或 game.install_dir，确认 runner.name
-./scripts/_Hyps config check endfield
-./scripts/_Hyps run endfield
+./hyps config check endfield
+./hyps run endfield
 ```
 
-游戏名取自 `games/<游戏名>.conf` 的文件名，以小写英文字母开头，后面可用小写英文字母、数字和连字符。也可用 `scripts/` 下对应的游戏脚本启动。
+游戏名取自 `games/<游戏名>.conf` 的文件名，以小写英文字母开头，后面可用小写英文字母、数字和连字符。以前的 `./init.sh`、`./scripts/_Hyps` 和 `scripts/` 下的游戏脚本仍可用，分别转发到 `./hyps init`、`./hyps` 和 `./hyps run <游戏名>`。
 
 ### 初始化
 
-`./init.sh` 等同于 `./scripts/_Hyps init`。不指定游戏时交互选择。初始化会检查环境、复制全局和游戏配置示例，并将 Runner 预设同步到自定义配置目录。
+`./hyps init` 不指定游戏时交互选择。初始化会检查环境、复制全局和游戏配置示例，并将 Runner 预设同步到自定义配置目录。
 
 | 命令 | 用途 |
 | --- | --- |
-| `./init.sh --check` | 只检查环境，缺少必需项时返回非零 |
-| `./init.sh --list` | 查看游戏示例和配置状态 |
-| `./init.sh --no-game` | 只初始化基础配置 |
-| `./init.sh --force endfield` | 覆盖前将已有配置备份为 `.bak.<时间戳>` |
+| `./hyps init --check` | 只检查环境，缺少必需项时返回非零 |
+| `./hyps init --list` | 查看游戏示例和配置状态 |
+| `./hyps init --no-game` | 只初始化基础配置 |
+| `./hyps init --force endfield` | 覆盖前将已有配置备份为 `.bak.<时间戳>` |
 
 项目根目录的 `config.conf` 用 `path.config` 指定配置目录，仓库默认使用 `./config`。手动初始化时，在配置目录中将 [config.example.conf](../config/config.example.conf) 复制为 `config.conf`，再将 `games.examples/<游戏名>.example.conf` 复制为 `games/<游戏名>.conf`。
 
@@ -31,10 +31,10 @@
 ### 查看游戏信息
 
 ```bash
-./scripts/_Hyps game list                  # 已配置的游戏，加 --all 包含未配置的游戏
-./scripts/_Hyps game list --size --version # 同时查看安装占用和本地版本
-./scripts/_Hyps game info arknights        # 路径、版本、游玩记录及配置异常原因
-./scripts/_Hyps game outdated              # 检查支持版本查询的游戏，加游戏名可单独检查
+./hyps game list                  # 已配置的游戏，加 --all 包含未配置的游戏
+./hyps game list --size --version # 同时查看安装占用和本地版本
+./hyps game info arknights        # 路径、版本、游玩记录及配置异常原因
+./hyps game outdated              # 检查支持版本查询的游戏，加游戏名可单独检查
 ```
 
 `game info` 加 `--remote` 查询最新版本和预下载，加 `--no-size` 跳过耗时的目录遍历。
@@ -42,9 +42,9 @@
 ### 查看和检查配置
 
 ```bash
-./scripts/_Hyps config schema endfield     # 类型、默认值、允许的配置层级
-./scripts/_Hyps config show endfield       # 生效值和来源
-./scripts/_Hyps config check endfield      # 检查位置、类型和约束
+./hyps config schema endfield     # 类型、默认值、允许的配置层级
+./hyps config show endfield       # 生效值和来源
+./hyps config check endfield      # 检查位置、类型和约束
 ```
 
 省略游戏名可查全局配置，加 `--prefix taskset` 可限定范围。`schema` 在初始化前也可用。游戏和 Runner 的安装情况在启动时检查。
@@ -121,8 +121,8 @@ systemd_run.properties = ["CPUWeight=100", "MemoryHigh=8G"]
 `cache.shader.enabled = true` 将图形组件的缓存集中到 Hyps 管理的目录，列表中标为 `[program]`。更新游戏或驱动后如需重建缓存，先退出游戏并卸载 Overlay。**清理会同时删除游戏目录内 lower 和 upper 两层的对应缓存。**
 
 ```bash
-./scripts/_Hyps shader-cache list endfield       # 先核对路径
-./scripts/_Hyps shader-cache invalidate endfield # 确认后删除
+./hyps shader-cache list endfield       # 先核对路径
+./hyps shader-cache invalidate endfield # 确认后删除
 ```
 
 ### 时间记录
@@ -130,9 +130,9 @@ systemd_run.properties = ["CPUWeight=100", "MemoryHigh=8G"]
 默认记录游玩时间。游戏日按游戏声明或 `features.time_record.today.reset` 划分，未设置时按本地零点统计。
 
 ```bash
-./scripts/_Hyps time list             # 启动次数、总时长、上次启动时间
-./scripts/_Hyps time today            # 今日启动状态
-./scripts/_Hyps time report endfield  # 今日时长、刷新时间、近 12 周热力图
+./hyps time list             # 启动次数、总时长、上次启动时间
+./hyps time today            # 今日启动状态
+./hyps time report endfield  # 今日时长、刷新时间、近 12 周热力图
 ```
 
 ### DLL 注入
@@ -153,13 +153,13 @@ features.dll_inject.dlls = ["${game.install_dir}/mods/loader.dll"]
 删除项目目录前，先预览并清理 Hyps 创建的 Vulkan 层清单和 KWin 桌面条目。
 
 ```bash
-./scripts/_Hyps cleanup host-integrations --dry-run
-./scripts/_Hyps cleanup host-integrations
+./hyps cleanup host-integrations --dry-run
+./hyps cleanup host-integrations
 ```
 
 第二条命令会要求确认，只清理宿主集成。手动清理时，在 `$XDG_DATA_HOME`（默认 `~/.local/share`）下检查 `applications/hyps-xwin-watch.desktop` 和 `vulkan/explicit_layer.d/VkLayer_gpuspoof.json`。
 
-**删除项目前先备份配置。** 仓库默认把配置放在项目内。用 `./scripts/_Hyps config show --prefix path` 核对实际目录，再按需清理。
+**删除项目前先备份配置。** 仓库默认把配置放在项目内。用 `./hyps config show --prefix path` 核对实际目录，再按需清理。
 
 | 目录 | 内容 |
 | --- | --- |

@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 
 help_run() {
-    echo "用法: _Hyps run <游戏名>"
+    echo "用法: hyps run <游戏名>"
     echo "  使用 games/<游戏名>.conf 启动游戏"
 }
 

@@ -15,7 +15,7 @@
 | `libs.sh` | 基础库聚合入口 |
 | `modules.sh`、`common.sh` | 应用组装与主流程 |
 
-`scripts/<游戏>.sh` 将游戏名交给 `_Hyps run`，由 `commands/run.sh` 加载 `common.sh` 并执行 `hyps_main`。`game list` 和 `init` 通过读取入口脚本里的 `GAME_NAME` 识别游戏。
+根目录的 `hyps` 负责加载 `bootstrap.sh` 和 `commands/_dispatch.sh`。`hyps run` 由 `commands/run.sh` 加载 `common.sh` 并执行 `hyps_main`。`game list` 和 `init` 通过读取入口脚本里的 `GAME_NAME` 识别游戏。
 
 - 调用其他模块的函数时，显式 `source` 并提供 `#shellcheck source=...` 指令。共享能力不反向加载其消费者，也不通过另一个 feature 获取隐含依赖
 - 函数命名：`_` 前缀表示子系统/核心内部实现，核心模块之间可以复用；`commands/<命令>.sh` 只算对应子系统的一部分（如 `commands/config.sh` 属于 config），可以调用本子系统的 `_` 函数，但不能跨子系统调用；`games/`、`features/` 等上层不得调用外部 `_` 函数；`utils/` 是共享基础层，跨文件使用的工具函数不加 `_`

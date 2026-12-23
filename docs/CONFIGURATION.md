@@ -147,7 +147,7 @@ local pid="$!"
 
 配置和环境变量都支持 `args` 语法，环境变量中的模板按字面传递。编译器可带参数，如 `compile.CC = (ccache gcc)`。格式错误或编译器为空时报错。
 
-`compile.CFLAGS = ()` 清空默认参数，保留 `toolspec.sh` 的 `TOOLSPEC_CFLAGS`。后者仅放必要参数，如共享库的 `-fPIC -shared`。`TOOLSPEC_C_STANDARD` 默认沿用 `./init.sh --check` 显示的标准。
+`compile.CFLAGS = ()` 清空默认参数，保留 `toolspec.sh` 的 `TOOLSPEC_CFLAGS`。后者仅放必要参数，如共享库的 `-fPIC -shared`。`TOOLSPEC_C_STANDARD` 默认沿用 `./hyps init --check` 显示的标准。
 
 执行和缓存指纹保留完整命令。`development/gen-compile-db.sh` 按 ToolSpec 选择 GCC 或 MinGW，用固定的 `-Wall -Wextra` 替代用户参数，生成 clangd 数据库。
 
@@ -155,7 +155,7 @@ local pid="$!"
 
 ### 显卡身份
 
-[型号预设](../lib/shared/graphics_env.sh)只改变 DXGI 或 D3D9 报告的名称和 PCI ID。用 `./scripts/_Hyps config schema --prefix dxvk.gpu_identity` 查询可用型号。
+[型号预设](../lib/shared/graphics_env.sh)只改变 DXGI 或 D3D9 报告的名称和 PCI ID。用 `./hyps config schema --prefix dxvk.gpu_identity` 查询可用型号。
 
 ```ini
 dxvk.gpu_identity.dxgi.preset = "rtx-5090"

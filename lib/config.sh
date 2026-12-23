@@ -22,10 +22,10 @@ source "$SCRIPT_DIR/config/core.sh"
 declare -gA _CONFIG_BOOTSTRAP_SOURCE=() _CONFIG_GLOBAL_SOURCE=()
 _CONFIG_BOOTSTRAP_LAYERS=bootstrap
 
-load_global_config() {
-    local bootstrap_file="$PROJECT_ROOT/config.conf" global_file legacy_file key
+load_bootstrap_config() {
+    local bootstrap_file="$PROJECT_ROOT/config.conf" key
     #shellcheck disable=SC2034 # 通过 nameref 接收解析结果
-    local -A bootstrap_config=() bootstrap_kind=() global_config=() global_kind=()
+    local -A bootstrap_config=() bootstrap_kind=()
     _CONFIG_BOOTSTRAP_SOURCE=() _CONFIG_GLOBAL_SOURCE=()
     _CONFIG_BOOTSTRAP_LAYERS=bootstrap
     _CONFIG_GLOBAL_READY=false
@@ -45,6 +45,13 @@ load_global_config() {
         _CONFIG_BOOTSTRAP_KIND["$key"]="${CONFIG_KIND[$key]}"
     done
     _CONFIG_BOOTSTRAP_READY=true
+}
+
+load_global_config() {
+    local bootstrap_file="$PROJECT_ROOT/config.conf" global_file legacy_file key
+    #shellcheck disable=SC2034 # 通过 nameref 接收解析结果
+    local -A global_config=() global_kind=()
+    load_bootstrap_config || return $?
 
     global_file="$CONFIG_DIR/config.conf"
     if [[ "$global_file" -ef "$bootstrap_file" ]]; then

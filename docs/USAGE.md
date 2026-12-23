@@ -13,6 +13,22 @@
 
 游戏名取自 `games/<游戏名>.conf` 的文件名，以小写英文字母开头，后面可用小写英文字母、数字和连字符。以前的 `./init.sh`、`./scripts/_Hyps` 和 `scripts/` 下的游戏脚本仍可用，分别转发到 `./hyps init`、`./hyps` 和 `./hyps run <游戏名>`。
 
+用 `./hyps --help` 查看命令列表，在命令的任意参数位置加 `-h` 或 `--help` 查看用法。帮助返回 0，命令行用法错误返回 2。
+
+### 命令补全
+
+在项目根目录运行对应命令，当前 Shell 即可补全 `./hyps` 和 `./scripts/_Hyps`。将根目录的 `hyps` 软链接到 `PATH` 内的目录后，也可以直接输入 `hyps`。
+
+| Shell | 加载补全 |
+| --- | --- |
+| Fish | `./hyps completion fish \| source` |
+| Bash | `source <(./hyps completion bash)` |
+| Zsh | 在 `compinit` 后运行 `source <(./hyps completion zsh)` |
+
+在 `./hyps run ` 后按 Tab 查看已配置游戏，在 `./hyps init game ` 后按 Tab 查看示例。输入 `./hyps config schema endfield --prefix endfield.` 后按 Tab 可逐层补全配置键。
+
+要持久启用，可在 Shell 启动文件中用绝对路径加载，或保存生成的脚本。脚本绑定当前项目的绝对路径，移动项目后需要重新生成。
+
 ### 初始化
 
 `./hyps init` 不指定游戏时交互选择。初始化会检查环境、复制全局和游戏配置示例，并将 Runner 预设同步到自定义配置目录。
@@ -23,6 +39,8 @@
 | `./hyps init --list` | 查看游戏示例和配置状态 |
 | `./hyps init --no-game` | 只初始化基础配置 |
 | `./hyps init --force endfield` | 覆盖前将已有配置备份为 `.bak.<时间戳>` |
+
+`--check`、`--list`、`--no-game` 只能选一个，均不能与游戏名或 `--force` 同用。
 
 项目根目录的 `config.conf` 用 `path.config` 指定配置目录，仓库默认使用 `./config`。手动初始化时，在配置目录中将 [config.example.conf](../config/config.example.conf) 复制为 `config.conf`，再将 `games.examples/<游戏名>.example.conf` 复制为 `games/<游戏名>.conf`。
 
@@ -37,7 +55,7 @@
 ./hyps game outdated              # 检查支持版本查询的游戏，加游戏名可单独检查
 ```
 
-`game info` 加 `--remote` 查询最新版本和预下载，加 `--no-size` 跳过耗时的目录遍历。
+`game list` 默认不统计占用，需要时加 `--size`。`game info` 默认统计占用，加 `--no-size` 跳过目录遍历，加 `--remote` 查询最新版本和预下载。
 
 ### 查看和检查配置
 

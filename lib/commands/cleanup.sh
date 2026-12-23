@@ -1,13 +1,20 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
 #shellcheck source=../utils/host_integrations.sh
 source "$SCRIPT_DIR/utils/host_integrations.sh"
 
+help_cleanup() {
+    cli_usage "清理宿主集成" "<子命令>"
+}
+
 help_cleanup_host_integrations() {
-    printf '%s\n' "用法: hyps cleanup host-integrations [--dry-run]" \
-        "  清理 Hyps 生成的 Vulkan 层清单和 KWin 桌面条目，执行前确认"
+    cli_usage "清理 Hyps 生成的桌面条目和 Vulkan 层清单" "[--dry-run]" "执行前需要确认。"
+    cli_option --dry-run "仅预览待清理的文件"
 }
 
 _cleanup_host_integration_inspect() {
@@ -47,8 +54,8 @@ command_cleanup_host_integrations() {
     if [ "$#" -eq 1 ] && [[ "$1" == --dry-run ]]; then
         dry_run=1
     elif [ "$#" -ne 0 ]; then
-        help_cleanup_host_integrations >&2
-        return 1
+        cli_usage_error cleanup host-integrations
+        return
     fi
 
     hyps_load_modules || return $?

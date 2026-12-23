@@ -1,7 +1,16 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+#shellcheck source=_game_completion.sh
+source "$SCRIPT_DIR/commands/_game_completion.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
+
+help_game() {
+    cli_usage "查看游戏信息" "<子命令>"
+}
 
 # 单个游戏的通用环境加载
 # 会 source 游戏实现并加载游戏配置及 GameFS，批量查询时必须放进子 shell
@@ -157,7 +166,6 @@ command_game_list() {
             --size) want_size=1 ;;
             --version) want_version=1 ;;
             --all) show_all=1 ;;
-            -h | --help) help_game_list; return 0 ;;
             *) die 2 "用法: game list [--all] [--size] [--version]" ;;
         esac
         shift
@@ -166,30 +174,26 @@ command_game_list() {
     hyps_load_modules || return $?
     load_global_config || return $?
 
-    # 游戏集合取启动脚本与配置文件的并集，避免只有配置的游戏消失
     local -a games=()
-    local -A seen=()
-    local scripts_dir="${SCRIPTS_DIR:-${PROJECT_ROOT:-.}/scripts}"
-    local sh basename name conf
-    for sh in "$scripts_dir"/*; do
-        [ -f "$sh" ] || continue
-        basename="${sh##*/}"
-        [[ "$basename" == _* ]] && continue
-        game_script_name "$sh" name || continue
-        [ -n "$name" ] || continue
-        [ -n "${seen[$name]:-}" ] && continue
-        seen[$name]=1
-        games+=("$name")
-    done
-    for conf in "$CONFIG_DIR"/games/*.conf; do
-        [ -f "$conf" ] || continue
-        name="${conf##*/}"
-        name="${name%.conf}"
-        game_name_valid "$name" || continue
-        [ -n "${seen[$name]:-}" ] && continue
-        seen[$name]=1
-        games+=("$name")
-    done
+    local name
+    if (( show_all )); then
+        mapfile -t games < <(game_names all)
+        # 保留只有旧启动脚本的游戏，不要求新游戏提供脚本
+        local -A seen=()
+        local sh
+        for name in "${games[@]}"; do
+            seen[$name]=1
+        done
+        for sh in "${SCRIPTS_DIR:-$PROJECT_ROOT/scripts}"/*; do
+            [[ -f "$sh" && "${sh##*/}" != _* ]] || continue
+            game_script_name "$sh" name || continue
+            [[ -z "${seen[$name]:-}" ]] || continue
+            seen[$name]=1
+            games+=("$name")
+        done
+    else
+        mapfile -t games < <(game_names configured)
+    fi
 
     local -a header=("游戏" "名称" "状态" "安装目录")
     [ "$want_size" -eq 1 ] && header+=("占用")
@@ -247,7 +251,11 @@ command_game_list() {
 }
 
 help_game_list() {
-    echo "  game list [--all] [--size] [--version]  列出已配置的游戏及状态；--all 包含未配置的游戏"
+    cli_usage "列出游戏和配置状态" "[--all] [--size] [--version]"
+    cli_option --all "包含未配置的游戏"
+    cli_option --size "统计安装占用"
+    cli_option --version "显示本地版本"
+    cli_example "./hyps game list --size --version"
 }
 
 # 输出单个信息小节，键值用制表符分隔
@@ -262,18 +270,25 @@ _game_info_kv() {
 }
 
 help_game_info() {
-    echo "  game info <游戏名> [--size|--no-size] [--remote]  查看单个游戏的详细信息"
+    cli_usage "查看游戏详情" "<游戏名> [--no-size] [--remote]"
+    cli_compat_flag --size
+    cli_option --no-size "跳过默认的安装占用统计，避免遍历目录"
+    cli_option --remote "查询最新版本和预下载"
+    cli_example "./hyps game info endfield --no-size"
 }
 
 command_game_info() {
     local game_name=""
-    local want_size=1 want_remote=0
+    local want_size=1 want_remote=0 size_option=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --size) want_size=1 ;;
-            --no-size) want_size=0 ;;
+            --size|--no-size)
+                # 默认统计占用，保留旧脚本显式传入的 --size
+                [[ -z "$size_option" || "$size_option" == "$1" ]] || die 2 game "--size 与 --no-size 不能同时使用"
+                size_option="$1"
+                [[ "$1" != --no-size ]] || want_size=0
+                ;;
             --remote) want_remote=1 ;;
-            -h | --help) help_game_info; return 0 ;;
             -*) die 2 game "未知选项: '$1'" ;;
             *)
                 [ -z "$game_name" ] || die 2 game "一次只能指定一个游戏名"
@@ -282,8 +297,8 @@ command_game_info() {
         esac
         shift
     done
-    [ -n "$game_name" ] || die 2 game "用法: game info <游戏名> [--size|--no-size] [--remote]"
-    game_name_valid "$game_name" || die 1 game "无效的游戏名: $game_name"
+    [[ -n "$game_name" ]] || die 2 game "game info 缺少游戏名"
+    game_name_valid "$game_name" || die 2 game "无效的游戏名: $game_name"
 
     hyps_load_modules || return $?
     load_global_config || return $?
@@ -460,11 +475,15 @@ command_game_info() {
         fi
     } | _game_info_section "游玩"
 
-    printf '\n%s\n' "$(style_quote bright_black "相关命令: config show $game_name / time report $game_name / game outdated $game_name")"
+    local related="config show $game_name / time report $game_name"
+    if (( has_local || has_remote )); then
+        related+=" / game outdated $game_name"
+    fi
+    printf '\n%s\n' "$(style_quote bright_black "相关命令: $related")"
 }
 
 help_game_outdated() {
-    echo "  game outdated [<游戏名>]  检查游戏版本与预下载；不指定游戏名时列出所有支持检查的游戏"
+    cli_usage "检查游戏版本和预下载" "[游戏名]" "省略游戏名时检查所有支持版本比较的已配置游戏"
 }
 
 # 每个游戏在独立子 shell 中加载，收集和渲染共用该环境
@@ -628,15 +647,16 @@ _game_outdated_render() {
 }
 
 command_game_outdated() {
-    [ "$#" -le 1 ] || die 1 "用法: game outdated [<游戏名>]"
+    [ "$#" -le 1 ] || die 2 "用法: game outdated [<游戏名>]"
 
+    if (( $# )); then
+        game_name_valid "$1" || die 2 game "无效的游戏名: $1"
+    fi
     hyps_load_modules || return $?
     load_global_config || return $?
 
     if [ "$#" -eq 1 ]; then
-        local game_name
-        game_name="$1"
-        game_name_valid "$game_name" || die 1 "无效的游戏名: $game_name"
+        local game_name="$1"
 
         local report
         report="$(_game_outdated_collect "$game_name" report)"
@@ -677,4 +697,30 @@ command_game_outdated() {
 
         return "$errors"
     fi
+}
+
+complete_game_info() {
+    complete_games configured
+    if (( ${#COMPLETE_POSITIONALS[@]} )) && ! _game_supports_version "${COMPLETE_POSITIONALS[0]}" remote; then
+        complete_hide --remote
+    fi
+    if complete_has --size; then
+        complete_hide --no-size
+    fi
+}
+
+# 只检查实现，不读取游戏配置或查询版本
+_game_supports_version() (
+    local impl="$SCRIPT_DIR/games/$1.sh"
+    game_name_valid "$1" && [[ -f "$impl" ]] || return 1
+    #shellcheck disable=SC2034 # 供游戏实现读取
+    GAME_NAME="$1"
+    #shellcheck source=/dev/null
+    source "$impl" >/dev/null || return 1
+    declare -F game_version_remote >/dev/null && return 0
+    [[ "${2:-}" != remote ]] && declare -F game_version_local >/dev/null
+)
+
+complete_game_outdated() {
+    complete_games configured _game_supports_version
 }

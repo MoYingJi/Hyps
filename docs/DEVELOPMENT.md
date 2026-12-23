@@ -15,7 +15,11 @@
 | `libs.sh` | 基础库聚合入口 |
 | `modules.sh`、`common.sh` | 应用组装与主流程 |
 
-根目录的 `hyps` 负责加载 `bootstrap.sh` 和 `commands/_dispatch.sh`。`hyps run` 由 `commands/run.sh` 加载 `common.sh` 并执行 `hyps_main`。`game list` 和 `init` 通过读取入口脚本里的 `GAME_NAME` 识别游戏。
+根目录的 `hyps` 负责加载 `bootstrap.sh` 和 `commands/_dispatch.sh`。`hyps run` 由 `commands/run.sh` 加载 `common.sh` 并执行 `hyps_main`。`game list` 与补全通过 `game_names` 枚举配置和内置游戏。`game list --all` 还兼容仅有旧启动脚本的游戏。新增游戏无需单独的启动脚本。
+
+命令组由 `commands/<组>.sh` 提供，`command_<组>_<子命令>`、`help_…` 和 `complete_…` 分别负责执行、帮助和补全。命令名中的连字符在函数名中写作下划线。每个命令模块显式加载 `commands/_cli.sh`。在 `help_…` 中用 `cli_usage` 声明摘要和用法，`cli_option` 声明开关，`cli_value_option` 声明带值选项，`cli_example` 添加示例。`cli_compat_flag` 只让补全识别旧开关，不在帮助或候选中展示。补全自动使用这些选项，`complete_…` 只需提供动态候选或用 `complete_hide` 隐藏不适用的选项。
+
+`completions/` 中的适配脚本把光标前的参数传给 `hyps __complete`，最后一个参数是当前词，空格后传空字符串。补全函数通过 `COMPLETE_CURRENT` 读取当前词，`COMPLETE_POSITIONALS` 保存位置参数，`COMPLETE_VALUE_FOR` 标识正等待输入值的选项。`complete_has` 按长名称检查已用选项。需要游戏候选的命令显式加载 `commands/_game_completion.sh`。每行以 Tab 分隔插入值、描述和类型，匹配由 Shell 完成。补全只读本地数据，不执行命令处理函数。
 
 - 调用其他模块的函数时，显式 `source` 并提供 `#shellcheck source=...` 指令。共享能力不反向加载其消费者，也不通过另一个 feature 获取隐含依赖
 - 函数命名：`_` 前缀表示子系统/核心内部实现，核心模块之间可以复用；`commands/<命令>.sh` 只算对应子系统的一部分（如 `commands/config.sh` 属于 config），可以调用本子系统的 `_` 函数，但不能跨子系统调用；`games/`、`features/` 等上层不得调用外部 `_` 函数；`utils/` 是共享基础层，跨文件使用的工具函数不加 `_`

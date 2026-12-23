@@ -1,5 +1,10 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+#shellcheck source=_game_completion.sh
+source "$SCRIPT_DIR/commands/_game_completion.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
 #shellcheck source=../config.sh
@@ -14,16 +19,25 @@ source "$SCRIPT_DIR/core/console.sh"
 source "$SCRIPT_DIR/core/log.sh"
 
 help_config() {
-    cat <<'EOF'
-查看配置声明、有效值及来源，或按声明检查配置
+    cli_usage "查看和检查配置" "<子命令> [游戏名] [--prefix 前缀]" "省略游戏名时查看全局配置。"
+    cli_example "./hyps config show endfield --prefix runner"
+}
 
-用法:
-  config schema [游戏名] [--prefix 前缀]  查看声明，不读取用户配置
-  config show   [游戏名] [--prefix 前缀]  查看有效值及来源
-  config check  [游戏名] [--prefix 前缀]  检查配置放置位置和当前启用的配置项
+_config_usage() {
+    cli_usage "$1" "[游戏名] [--prefix 前缀]" "省略游戏名时查看全局配置。"
+    cli_value_option --prefix 前缀 "限定配置范围，例如 runner 或 features.time_record"
+}
 
-省略游戏名时加载引导和全局配置，不检查游戏和运行器是否已安装
-EOF
+help_config_schema() {
+    _config_usage "查看配置声明，无需初始化"
+}
+
+help_config_show() {
+    _config_usage "查看配置生效值和来源"
+}
+
+help_config_check() {
+    _config_usage "检查配置位置、类型和约束"
 }
 
 _config_command_prepare() {
@@ -33,7 +47,8 @@ _config_command_prepare() {
     while (( $# )); do
         case "$1" in
             --prefix)
-                [[ $# -ge 2 && -n "$2" ]] || die 2 config "--prefix 缺少配置前缀"
+                [[ -z "$CONFIG_COMMAND_PREFIX" ]] || die 2 config "--prefix 只能指定一次"
+                [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || die 2 config "--prefix 缺少配置前缀"
                 CONFIG_COMMAND_PREFIX="$2"
                 shift 2
                 ;;
@@ -149,3 +164,41 @@ command_config_check() {
     done
     printf '%s\n' "$(style_quote green,bold '配置检查通过')"
 }
+
+# 每次只展开当前层，命名空间本身也是有效前缀
+_config_complete_prefix() {
+    _config_command_prepare schema "$@" >/dev/null || return 1
+    local parent="" key tail value description
+    local -a keys=()
+    local -A seen=() schema=()
+    if [[ "$COMPLETE_CURRENT" == *.* ]]; then
+        parent="${COMPLETE_CURRENT%.*}."
+    fi
+    config_schema_keys keys
+    for key in "${keys[@]}"; do
+        [[ "$key" == "$parent"* ]] || continue
+        tail="${key#"$parent"}"
+        value="$parent${tail%%.*}"
+        [[ "$value" != *'*' && -z "${seen[$value]:-}" ]] || continue
+        seen["$value"]=1
+        description="配置前缀"
+        if [[ "$value" == "$key" ]]; then
+            config_schema_read "$key" schema || continue
+            description="${schema[description]:-${schema[type]}}"
+        fi
+        complete_emit "$value" "$description" config
+    done
+}
+
+_config_complete() {
+    (( ${#COMPLETE_POSITIONALS[@]} <= 1 )) || return 0
+    if [[ "$COMPLETE_VALUE_FOR" == --prefix ]]; then
+        _config_complete_prefix "${COMPLETE_POSITIONALS[@]}"
+    else
+        complete_games "$1"
+    fi
+}
+
+complete_config_schema() { _config_complete all; }
+complete_config_show()   { _config_complete configured; }
+complete_config_check()  { _config_complete configured; }

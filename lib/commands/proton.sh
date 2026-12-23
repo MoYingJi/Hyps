@@ -1,14 +1,21 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+
 #shellcheck source=../libs.sh
 source "$SCRIPT_DIR/libs.sh"
 
+help_proton() {
+    cli_usage "查看 Proton" "<子命令>"
+}
+
 help_proton_list() {
-    echo "  proton list  列出可用的 Proton"
+    cli_usage "列出可用的 Proton"
 }
 
 command_proton_list() {
-    [ "$#" -eq 0 ] || die 1 "用法: proton list"
+    [ "$#" -eq 0 ] || die 2 "用法: proton list"
 
     local path proton name
 

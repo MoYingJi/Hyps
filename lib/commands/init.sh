@@ -1,5 +1,10 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+#shellcheck source=_game_completion.sh
+source "$SCRIPT_DIR/commands/_game_completion.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
 
@@ -12,28 +17,32 @@ source "$SCRIPT_DIR/init/setup.sh"
 INIT_GLOBAL_LOADED=0
 
 help_init() {
-    cat << 'EOF'
-初始化 Hyps 配置并检测基础环境
+    cli_usage "初始化配置和检查环境" "[选项] [游戏名]" "不指定游戏时交互选择。"
+    cli_option --check "只检查环境，等同于 init check"
+    cli_option --list "列出游戏示例，等同于 init list"
+    cli_option --no-game "初始化基础配置，跳过游戏选择"
+    cli_option --force "覆盖已有游戏配置前先备份" -f
+    cli_example "./hyps init"
+    cli_example "./hyps init endfield"
+    cli_example "./hyps init --check"
+}
 
-用法:
-  init [选项] [游戏名]
-  init check            仅检测环境，不写入文件
-  init list             列出游戏示例配置与当前配置状态
-  init config           只初始化基础配置（目录、全局 config.conf、runners）
-  init game <游戏名>     初始化基础配置并复制指定游戏的示例配置
+help_init_check() {
+    cli_usage "仅检查环境，不写入配置"
+}
 
-选项:
-  --check               等价于 init check
-  --list                等价于 init list
-  --no-game             只初始化基础配置，不做游戏选择
-  --force               目标配置已存在时先备份再覆盖
-  -h, --help            显示本帮助
+help_init_list() {
+    cli_usage "列出游戏示例和配置状态"
+}
 
-示例:
-  ./hyps init
-  ./hyps init endfield
-  ./hyps init --check
-EOF
+help_init_config() {
+    cli_usage "只初始化基础配置"
+}
+
+help_init_game() {
+    cli_usage "初始化基础配置和指定游戏" "<游戏名> [--force]"
+    cli_option --force "覆盖已有游戏配置前先备份" -f
+    cli_example "./hyps init game endfield"
 }
 
 _init_load_global_config() {
@@ -69,7 +78,6 @@ command_init() {
             --list)     do_list=1 ;;
             --no-game)  no_game=1 ;;
             --force|-f) force=1 ;;
-            -h|--help)  help_init; return 0 ;;
             -*)         die 2 init "未知选项: '$1'（使用 -h 查看用法）" ;;
             *)
                 [[ -z "$game" ]] || die 2 init "一次只能指定一个游戏名（多余: '$1'）"
@@ -80,14 +88,11 @@ command_init() {
         shift
     done
 
-    if [[ "$do_check" -eq 1 && "$do_list" -eq 1 ]]; then
-        die 2 init "--check 与 --list 不能同时使用"
+    if (( do_check + do_list + no_game > 1 )); then
+        die 2 init "--check、--list、--no-game 只能选一个"
     fi
-    if [[ -n "$game" && ( "$do_check" -eq 1 || "$do_list" -eq 1 ) ]]; then
-        die 2 init "--check / --list 不能与游戏名一起使用"
-    fi
-    if [[ -n "$game" && "$no_game" -eq 1 ]]; then
-        die 2 init "游戏名与 --no-game 不能同时使用"
+    if (( do_check || do_list || no_game )) && [[ -n "$game" || "$force" == 1 ]]; then
+        die 2 init "--check、--list、--no-game 不能与游戏名或 --force 一起使用"
     fi
 
     _init_load_global_config || return $?
@@ -129,14 +134,14 @@ command_init() {
 }
 
 command_init_check() {
-    [[ "$#" -eq 0 ]] || die 1 init "init check 不接受参数"
+    [[ "$#" -eq 0 ]] || die 2 init "init check 不接受参数"
 
     _init_load_global_config || return $?
     _init_run_check
 }
 
 command_init_list() {
-    [[ "$#" -eq 0 ]] || die 1 init "init list 不接受参数"
+    [[ "$#" -eq 0 ]] || die 2 init "init list 不接受参数"
 
     _init_load_global_config || return $?
 
@@ -162,7 +167,7 @@ command_init_list() {
 }
 
 command_init_config() {
-    [[ "$#" -eq 0 ]] || die 1 init "init config 不接受参数"
+    [[ "$#" -eq 0 ]] || die 2 init "init config 不接受参数"
 
     _init_load_global_config || return $?
     init_setup_all
@@ -175,7 +180,6 @@ command_init_game() {
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --force|-f) force=1 ;;
-            -h|--help)  help_init; return 0 ;;
             -*)         die 2 init "未知选项: '$1'" ;;
             *)
                 [[ -z "$game" ]] || die 2 init "一次只能指定一个游戏名（多余: '$1'）"
@@ -229,7 +233,7 @@ _init_select_games() {
             fi
             slug="${games[$idx]}"
         else
-            if ! printf '%s\n' "${games[@]}" | grep -qx -- "$choice"; then
+            if ! grep -Fxq -- "$choice" < <(printf '%s\n' "${games[@]}"); then
                 printf '  [警告] 未知游戏: %s\n' "$choice"
                 continue
             fi
@@ -237,4 +241,24 @@ _init_select_games() {
         fi
         init_setup_game "$slug" "$force"
     done
+}
+
+complete_init() {
+    if complete_has --check --list --no-game; then
+        complete_hide --check --list --no-game --force
+        return 0
+    fi
+    if (( ${#COMPLETE_POSITIONALS[@]} )) || complete_has --force; then
+        complete_hide --check --list --no-game
+    fi
+    complete_init_game
+}
+
+complete_init_game() {
+    (( ${#COMPLETE_POSITIONALS[@]} == 0 )) && [[ "$COMPLETE_CURRENT" != -* ]] || return 0
+    load_bootstrap_config >/dev/null || return 1
+    local game
+    while IFS= read -r game; do
+        complete_emit_game "$game" example
+    done < <(init_list_example_games)
 }

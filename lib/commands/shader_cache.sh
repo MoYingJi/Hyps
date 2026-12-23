@@ -1,20 +1,29 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+#shellcheck source=_game_completion.sh
+source "$SCRIPT_DIR/commands/_game_completion.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
 
+help_shader_cache() {
+    cli_usage "管理着色器缓存" "<子命令>"
+}
+
 help_shader_cache_list() {
-    echo "  shader-cache list <游戏名>      列出游戏声明的着色器缓存，以及 Hyps 提供的 program cache"
+    cli_usage "列出游戏和 Hyps 管理的着色器缓存" "<游戏名>"
 }
 
 help_shader_cache_invalidate() {
-    echo "  shader-cache invalidate <游戏名>  清除指定游戏的着色器缓存（执行前需确认，游戏运行时拒绝执行）"
+    cli_usage "清除指定游戏的着色器缓存" "<游戏名>" "执行前需要确认，游戏运行时拒绝执行"
 }
 
 _shader_cache_load_game() {
     local game_name="$1"
 
-    game_name_valid "$game_name" || die 1 "无效的游戏名: $game_name"
+    game_name_valid "$game_name" || die 2 "无效的游戏名: $game_name"
     GAME_NAME="$game_name"
     hyps_load_modules || return $?
 
@@ -85,14 +94,14 @@ _shader_cache_apply_plan() {
 }
 
 command_shader_cache_list() {
-    [ "$#" -eq 1 ] || die 1 "用法: shader-cache list <游戏名>"
+    [ "$#" -eq 1 ] || die 2 "用法: shader-cache list <游戏名>"
 
     _shader_cache_load_game "$1" || return $?
     _shader_cache_render_plan || log_warn shader-cache "游戏缓存预览不完整"
 }
 
 command_shader_cache_invalidate() {
-    [ "$#" -eq 1 ] || die 1 "用法: shader-cache invalidate <游戏名>"
+    [ "$#" -eq 1 ] || die 2 "用法: shader-cache invalidate <游戏名>"
 
     _shader_cache_load_game "$1" || return $?
 
@@ -124,4 +133,12 @@ command_shader_cache_invalidate() {
     feat_program_cache_invalidate
 
     log_info shader-cache "着色器缓存清除完成"
+}
+
+complete_shader_cache_list() {
+    complete_games configured
+}
+
+complete_shader_cache_invalidate() {
+    complete_games configured
 }

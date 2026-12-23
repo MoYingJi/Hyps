@@ -9,6 +9,43 @@ game_name_valid() {
     [ "$1" = "${1,,}" ] && [[ "$1" =~ ^[a-z][a-z0-9-]*$ ]]
 }
 
+# 已配置游戏是启动候选，查询声明和完整列表时再加入未配置的内置游戏
+game_names() {
+    local scope="$1" file name
+    for file in "$CONFIG_DIR"/games/*.conf; do
+        [[ -f "$file" ]] || continue
+        name="${file##*/}"
+        name="${name%.conf}"
+        game_name_valid "$name" || continue
+        printf '%s\n' "$name"
+    done
+    [[ "$scope" == all ]] || return 0
+    for file in "$SCRIPT_DIR"/games/*.sh; do
+        [[ -f "$file" ]] || continue
+        name="${file##*/}"
+        name="${name%.sh}"
+        game_name_valid "$name" || continue
+        [[ ! -f "$CONFIG_DIR/games/$name.conf" ]] || continue
+        printf '%s\n' "$name"
+    done
+}
+
+# 只读游戏实现中的显示名字面量，避免为枚举候选逐个加载游戏
+game_script_display_name() {
+    local -n display_out="$2"
+    local impl="$SCRIPT_DIR/games/$1.sh" line
+    display_out=""
+    game_name_valid "$1" && [[ -f "$impl" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == 'GAME_DISPLAY_NAME="'*'"' ]]; then
+            line="${line#*\"}"
+            #shellcheck disable=SC2034 # nameref 输出参数
+            display_out="${line%\"}"
+            break
+        fi
+    done < "$impl"
+}
+
 game_script_name() {
     local -n gsn_out="$2"
     local gsn_line

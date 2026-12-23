@@ -1,14 +1,23 @@
 #!/usr/bin/bash
 
+#shellcheck source=_cli.sh
+source "$SCRIPT_DIR/commands/_cli.sh"
+#shellcheck source=_game_completion.sh
+source "$SCRIPT_DIR/commands/_game_completion.sh"
+
 #shellcheck source=../modules.sh
 source "$SCRIPT_DIR/modules.sh"
 
+help_time() {
+    cli_usage "查看游玩记录" "<子命令>"
+}
+
 help_time_today() {
-    echo "  time today  列出所有游戏的最后一次启动时间与今日日常启动状态"
+    cli_usage "查看今日启动状态和最后启动时间"
 }
 
 command_time_today() {
-    [ "$#" -eq 0 ] || die 1 "用法: time today"
+    [ "$#" -eq 0 ] || die 2 "用法: time today"
 
     hyps_load_modules || return $?
     load_global_config || return $?
@@ -71,11 +80,11 @@ command_time_today() {
 }
 
 help_time_list() {
-    echo "  time list  列出所有游戏的启动次数、总游戏时长、最后一次启动时间"
+    cli_usage "查看启动次数、总时长和上次启动时间"
 }
 
 command_time_list() {
-    [ "$#" -eq 0 ] || die 1 "用法: time list"
+    [ "$#" -eq 0 ] || die 2 "用法: time list"
 
     hyps_load_modules || return $?
     load_global_config || return $?
@@ -113,7 +122,7 @@ command_time_list() {
 }
 
 help_time_report() {
-    echo "  time report <游戏名>  查看指定游戏的游玩时间报告与最近 12 周热力图"
+    cli_usage "查看游玩报告和最近 12 周热力图" "<游戏名>"
 }
 
 # 终端是否支持 256 色，用于热力图的配色档位
@@ -291,10 +300,10 @@ _time_report_heatmap() {
 }
 
 command_time_report() {
-    [ "$#" -eq 1 ] || die 1 "用法: time report <游戏名>"
+    [ "$#" -eq 1 ] || die 2 "用法: time report <游戏名>"
 
     local game_name="$1"
-    game_name_valid "$game_name" || die 1 "无效的游戏名: $game_name"
+    game_name_valid "$game_name" || die 2 "无效的游戏名: $game_name"
 
     hyps_load_modules || return $?
     load_global_config || return $?
@@ -413,4 +422,16 @@ command_time_report() {
         printf '\n'
         _time_report_heatmap "$days" "$today_wday" bounds daily "$heat_tz"
     fi
+}
+
+complete_time_report() {
+    (( ${#COMPLETE_POSITIONALS[@]} == 0 )) && [[ "$COMPLETE_CURRENT" != -* ]] || return 0
+    local dir game
+    hyps_load_modules >/dev/null || return 1
+    load_global_config >/dev/null || return 1
+    config_read features.time_record.dir dir || return 1
+    for game in "$dir"/*; do
+        [[ -d "$game" ]] || continue
+        complete_emit_game "${game##*/}" history
+    done
 }

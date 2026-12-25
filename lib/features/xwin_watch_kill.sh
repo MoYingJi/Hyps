@@ -7,7 +7,6 @@ source "$SCRIPT_DIR/libs.sh"
 source "$SCRIPT_DIR/shared/xwin_watch.sh"
 
 config_declare features.xwin_watch_kill.enabled bool --default false
-config_declare features.xwin_watch_kill.sleep uint --default 5 --when features.xwin_watch_kill.enabled
 
 feat_xwin_watch_kill_load_config() {
     config_is_true features.xwin_watch_kill.enabled || return 0
@@ -22,11 +21,6 @@ feat_xwin_watch_kill_load_config() {
 register_hook load_config feat_xwin_watch_kill_load_config 50 before:feat_xwin_watch_load_config
 
 feat_xwin_watch_kill_on_closed() {
-    local sleep
-    config_read features.xwin_watch_kill.sleep sleep
-    log_info xwin-watch-kill "等待 $sleep 秒后杀死进程"
-    sleep "$sleep"
-
     # 只杀 launch plan 记录的进程及其子孙，不再按名称或 pgrep 猜测
     local -a targets=()
     launch_plan_process_collect targets

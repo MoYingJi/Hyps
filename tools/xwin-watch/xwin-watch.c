@@ -3,13 +3,15 @@
 
 // 编译: 参考项目的 lib/shared/xwin_watch.sh
 //
-// 窗口检测完全事件驱动: 主循环 poll 各后端 (Wayland/X11) 的 fd，
-// 窗口出现/关闭事件立即唤醒；poll 仅在出现超时 (-a) 的剩余时间点唤醒以执行超时逻辑。
-// Wayland 与 X11 都通过统一的 window_backend_t 接口接入，可同时启用互为兜底。
+// 主循环通过 poll 等待窗口事件
+// -a 只限制首次出现的等待时间
+// 窗口每次消失时，-g 都从头计时，期间窗口重现则取消本次倒计时
+// Wayland 与 X11 都通过统一的 window_backend_t 接口接入，可同时启用互为兜底
 
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -25,6 +27,7 @@ static constexpr int MAX_BACKENDS = 2;
 typedef struct {
     const char *target_window;
     int appear_timeout;
+    int close_grace_period;
     bool watch_closed; // false 时窗口出现后立即退出，不再等待关闭
 } app_config_t;
 
@@ -39,12 +42,14 @@ static void close_displays();
 static void handle_signal_and_exit(int signum);
 static void signal_handler(int signum);
 static void add_backend(const window_backend_t *backend);
+static int64_t monotonic_ms();
 static int wait_poll_timeout_ms();
 
 // 全局变量
 static volatile sig_atomic_t g_signal_received = 0;
 static bool g_window_found = false;
-static time_t g_wait_start = 0; // 开始等待窗口出现的时间戳 (秒)
+static int64_t g_wait_start_ms;
+static int64_t g_deadline_ms; // 首次出现或确认关闭的截止时间，0 表示没有超时
 
 static const window_backend_t *g_backends[MAX_BACKENDS];
 static int g_backend_count = 0;
@@ -55,6 +60,7 @@ static int handle_state(bool found);
 static app_config_t g_config = {
     .target_window = nullptr,
     .appear_timeout = 0,
+    .close_grace_period = 0,
     .watch_closed = false
 };
 
@@ -85,7 +91,10 @@ int main(const int argc, char *argv[]) {
     }
 
     // 进入事件循环前先派发并检查一次，避免已存在的窗口要等事件
-    g_wait_start = time(nullptr);
+    g_wait_start_ms = monotonic_ms();
+    if (g_config.appear_timeout > 0) {
+        g_deadline_ms = g_wait_start_ms + g_config.appear_timeout * 1000;
+    }
     for (int i = 0; i < g_backend_count; i++) {
         g_backends[i]->dispatch();
     }
@@ -133,26 +142,18 @@ int main(const int argc, char *argv[]) {
     }
 }
 
-// 窗口出现超时判断: 返回 true 表示已超时
-static bool wait_timed_out() {
-    if (g_config.appear_timeout <= 0 || g_wait_start == 0) {
-        return false;
-    }
-    return (time(nullptr) - g_wait_start) >= g_config.appear_timeout;
+static int64_t monotonic_ms() {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-// poll 的超时毫秒数:
-// - 已找到窗口: 阻塞等待关闭事件，不设超时
-// - 等待窗口出现: 若有出现超时 (-a)，在剩余时间点唤醒以执行超时逻辑
 static int wait_poll_timeout_ms() {
-    if (g_window_found || g_config.appear_timeout <= 0 || g_wait_start == 0) {
+    if (!g_deadline_ms) {
         return -1;
     }
-    const int remaining = g_config.appear_timeout - (int)(time(nullptr) - g_wait_start);
-    if (remaining <= 0) {
-        return 0;
-    }
-    return remaining > INT_MAX / 1000 ? INT_MAX : remaining * 1000;
+    const int64_t remaining = g_deadline_ms - monotonic_ms();
+    return remaining > 0 ? (int)remaining : 0;
 }
 
 // 尝试初始化一个后端，成功则加入列表；只打印当前实际应用的那个 (第一个成功初始化的后端)
@@ -173,17 +174,12 @@ static void signal_handler(const int signum) {
 // 状态机: 处理一次检查结果，返回 -1 表示继续，>=0 表示退出码
 // 事件通过 stdout 逐行输出 (exists/closed/failed)，由调用方 (bash) 读取并分发回调
 static int handle_state(const bool found) {
-    if (g_window_found) {
-        if (!found) {
-            log_timestamped("窗口消失，监测结束");
-            emit_event("closed");
-            close_displays(); // 防止信号处理器再次关闭
-            return EXIT_SUCCESS;
-        }
-    } else {
+    handle_signal_and_exit(g_signal_received);
+    const int64_t now = monotonic_ms();
+    if (!g_window_found) {
         if (found) {
             if (g_config.appear_timeout > 0) {
-                log_timestamped("窗口出现，监测已开始 (等待 %ld 秒)", (long)(time(nullptr) - g_wait_start));
+                log_timestamped("窗口出现，监测已开始 (等待 %ld 秒)", (long)((now - g_wait_start_ms) / 1000));
             } else {
                 log_timestamped("窗口出现，监测已开始");
             }
@@ -193,40 +189,64 @@ static int handle_state(const bool found) {
                 return EXIT_SUCCESS;
             }
             g_window_found = true;
-        } else {
-            // 窗口未出现: 若已超时则输出失败事件并退出，否则继续等待事件
-            if (wait_timed_out()) {
-                log_timestamped("窗口出现超时 (%d 秒) 已到，退出", g_config.appear_timeout);
-                emit_event("failed");
-                close_displays();
-                return EXIT_FAILURE;
-            }
+            g_deadline_ms = 0;
+        } else if (g_deadline_ms && now >= g_deadline_ms) {
+            log_timestamped("窗口出现超时 (%d 秒) 已到，退出", g_config.appear_timeout);
+            emit_event("failed");
+            close_displays();
+            return EXIT_FAILURE;
         }
+        return -1;
     }
-    return -1;
+
+    if (found) {
+        if (g_deadline_ms) {
+            log_timestamped("窗口重新出现，取消关闭倒计时");
+            g_deadline_ms = 0;
+        }
+        return -1;
+    }
+
+    // 仅首次消失时开始计时，其他窗口的事件不能推迟关闭
+    if (g_config.close_grace_period > 0 && !g_deadline_ms) {
+        g_deadline_ms = now + g_config.close_grace_period * 1000;
+        log_timestamped("窗口消失，等待 %d 秒确认关闭", g_config.close_grace_period);
+    }
+    if (now < g_deadline_ms) {
+        return -1;
+    }
+    log_timestamped("窗口已关闭，监测结束");
+    emit_event("closed");
+    close_displays();
+    return EXIT_SUCCESS;
 }
 
 static bool parse_arguments(const int argc, char *argv[]) {
     bool w_flag = false;
     int opt;
-    while ((opt = getopt(argc, argv, "w:a:c")) != -1) {
+    while ((opt = getopt(argc, argv, "w:a:cg:")) != -1) {
         switch (opt) {
             case 'w': {
                 g_config.target_window = optarg;
                 w_flag = true;
                 break;
             }
-            case 'a': {
+            case 'a':
+            case 'g': {
                 char *endptr;
                 errno = 0;
                 const long timeout = strtol(optarg, &endptr, 10);
                 if (endptr == optarg || *endptr != '\0' || errno == ERANGE ||
-                    timeout < INT_MIN || timeout > INT_MAX / 1000) {
-                    fprintf(stderr, "错误: 无效的窗口出现超时时间（最大 %d 秒）: %s\n",
-                            INT_MAX / 1000, optarg);
+                    timeout < (opt == 'g' ? 0 : INT_MIN) || timeout > INT_MAX / 1000) {
+                    fprintf(stderr, "错误: 无效的%s（最大 %d 秒）: %s\n",
+                            opt == 'g' ? "关闭宽限期" : "窗口出现超时时间", INT_MAX / 1000, optarg);
                     return false;
                 }
-                g_config.appear_timeout = (int)timeout;
+                if (opt == 'g') {
+                    g_config.close_grace_period = (int)timeout;
+                } else {
+                    g_config.appear_timeout = (int)timeout;
+                }
                 break;
             }
             case 'c': {
@@ -258,6 +278,8 @@ static void print_usage(const char *program_name) {
     fprintf(stderr, "    -a <窗口出现超时>   窗口出现的超时时间（秒），超时后输出 failed 事件并退出，默认为 0（无限制），正数最大为 %d 秒\n",
             INT_MAX / 1000);
     fprintf(stderr, "    -c                  窗口出现后继续监控，窗口关闭时输出 closed 事件；不指定则窗口出现后立即退出\n");
+    fprintf(stderr, "    -g <关闭宽限期>     配合 -c，窗口连续消失指定秒数才确认关闭，默认 0（立即确认），最大 %d 秒\n",
+            INT_MAX / 1000);
     fprintf(stderr, "\n事件通过 stdout 逐行输出: exists / closed / failed，其余日志输出到 stderr\n");
 }
 
@@ -272,11 +294,9 @@ static void handle_signal_and_exit(const int signum) {
     if (signum) {
         log_timestamped("收到信号 %d，开始清理...", signum);
 
-        // 保证消费者能收到对应事件
+        // 主动停止监控不能触发窗口关闭回调
         if (!g_window_found) {
             emit_event("failed");
-        } else if (g_config.watch_closed) {
-            emit_event("closed");
         }
 
         close_displays();

@@ -23,9 +23,18 @@ source "$SCRIPT_DIR/utils/host_integrations.sh"
 XWIN_WATCH_TOOL="$PROJECT_ROOT/tools/xwin-watch"
 XWIN_WATCH_CMD=()
 
+# poll 的超时以毫秒为单位，必须能放进有符号 32 位整数
+_xwin_watch_validate_seconds() {
+    (( ${#1} <= 7 && $1 <= 2147483 ))
+}
+
 config_declare features.xwin_watch.enabled bool --default false
 config_declare features.xwin_watch.window_name string --required --when features.xwin_watch.enabled
-config_declare features.xwin_watch.timeout uint --default 0 --when features.xwin_watch.enabled
+config_declare features.xwin_watch.timeout uint --default 0 --when features.xwin_watch.enabled \
+    --validate _xwin_watch_validate_seconds
+config_declare features.xwin_watch.close_grace_period uint --default 5 --when features.xwin_watch.enabled \
+    --validate _xwin_watch_validate_seconds \
+    --description "窗口连续消失多少秒后确认关闭，期间重现则取消倒计时，0 表示立即确认"
 # 后端开关: x11/wayland 可独立开启关闭 (默认 auto，按 pkg-config 自动检测)
 config_declare features.xwin_watch.x11 enum --choices auto,true,false --default auto --when features.xwin_watch.enabled
 config_declare features.xwin_watch.wayland enum --choices auto,true,false --default auto --when features.xwin_watch.enabled
@@ -240,7 +249,11 @@ feat_xwin_watch_post_start() {
     require_commands xwin-watch "创建窗口监控管道需要 mkfifo（coreutils）" mkfifo || return 1
 
     # 没有 closed 回调时无需常驻等待窗口关闭
-    [ "${#XWIN_WATCH_CALLBACKS_CLOSED[@]}" -gt 0 ] && XWIN_WATCH_CMD+=("-c")
+    if [ "${#XWIN_WATCH_CALLBACKS_CLOSED[@]}" -gt 0 ]; then
+        local close_grace_period
+        config_read features.xwin_watch.close_grace_period close_grace_period
+        XWIN_WATCH_CMD+=(-c -g "$close_grace_period")
+    fi
 
     log_info xwin-watch "启动 xwin-watch 监控窗口: $(quote_args "${XWIN_WATCH_CMD[@]}")"
     XWIN_WATCH_FIFO="$(mktemp -u "$TEMP_DIR/xwin-watch-XXXXXX.fifo")" || return 1

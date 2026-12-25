@@ -3,6 +3,8 @@
 [[ -n "${__UTILS_TOOLSPEC_BUILD_SH_LOADED:-}" ]] && return 0
 __UTILS_TOOLSPEC_BUILD_SH_LOADED=1
 
+#shellcheck source=../config/build.sh
+source "$SCRIPT_DIR/config/build.sh"
 #shellcheck source=toolspec.sh
 source "$SCRIPT_DIR/utils/toolspec.sh"
 #shellcheck source=command.sh
@@ -17,16 +19,11 @@ toolspec_runtime_resolve() {
     shift
     toolspec_load "$dir" || return 1
 
-    local cc_name=BUILD_CC flags_name=BUILD_CFLAGS
-    local -a default_cc=(gcc)
-    if [[ "$TOOLSPEC_TOOLCHAIN" == mingw ]]; then
-        cc_name=BUILD_MINGW_CC
-        flags_name=BUILD_MINGW_CFLAGS
-        # shellcheck disable=SC2034 # 通过 toolspec_resolve 的 nameref 读取
-        default_cc=(x86_64-w64-mingw32-gcc)
-    fi
-    [[ -v "$cc_name" || "${!cc_name@a}" == *a* ]] || cc_name=default_cc
-    toolspec_resolve "$cc_name" "$flags_name" "$@"
+    # shellcheck disable=SC2034 # 通过 nameref 传递编译命令和参数
+    local -a cc=() cflags=()
+    build_read_args "$TOOLSPEC_NAME" "$TOOLSPEC_TOOLCHAIN" CC cc || return 1
+    build_read_args "$TOOLSPEC_NAME" "$TOOLSPEC_TOOLCHAIN" CFLAGS cflags || return 1
+    toolspec_resolve cc cflags "$@"
 }
 
 # toolspec_runtime_fingerprint <工具目录> [backend...]

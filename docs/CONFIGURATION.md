@@ -136,20 +136,30 @@ local pid="$!"
 
 ### 构建设置
 
-构建配置仅限全局。优先使用表中第一个已设置的环境变量（含空值），其次取配置值。
+构建配置仅限全局。用 `compile.tool.<工具目录名>.CC` 和 `CFLAGS` 分别覆盖单个工具的编译器和参数。未设置的项继续沿用对应工具链的设置，显式空值也算设置。可用 `./hyps config schema --prefix compile.tool` 查看工具名。
 
-| 配置项 | 环境变量，从高到低 | 默认值 |
+| 工具链配置 | 覆盖来源，从高到低 | 默认值 |
 | --- | --- | --- |
-| `compile.CC` | `HYPS_CC` > `CC` | `(gcc)` |
-| `compile.CFLAGS` | `HYPS_CFLAGS` > `CFLAGS` | `(-O2 -Wall -Wextra)` |
-| `compile.mingw.CC` | `HYPS_MINGW_CC` | `(x86_64-w64-mingw32-gcc)` |
-| `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` | `(-O2 -Wall -Wextra)` |
+| `compile.CC` | `HYPS_CC` > 工具级 CC > `CC` | `(gcc)` |
+| `compile.CFLAGS` | `HYPS_CFLAGS` > 工具级 CFLAGS > `CFLAGS` | `(-O2 -Wall -Wextra)` |
+| `compile.mingw.CC` | `HYPS_MINGW_CC` > 工具级 CC | `(x86_64-w64-mingw32-gcc)` |
+| `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` > 工具级 CFLAGS | `(-O2 -Wall -Wextra)` |
+
+```ini
+[compile.tool.gpu-spoof]
+CC = clang
+CFLAGS = (-O2 -g)
+
+[compile.tool.gryph-surrogate]
+CFLAGS = ()  # 清空用户参数，仍使用 MinGW 工具链
+[]
+```
 
 配置和环境变量都支持 `args` 语法，环境变量中的模板按字面传递。编译器可带参数，如 `compile.CC = (ccache gcc)`。格式错误或编译器为空时报错。
 
 `compile.CFLAGS = ()` 清空默认参数，保留 `toolspec.sh` 的 `TOOLSPEC_CFLAGS`。后者仅放必要参数，如共享库的 `-fPIC -shared`。`TOOLSPEC_C_STANDARD` 默认沿用 `./hyps init --check` 显示的标准。
 
-执行和缓存指纹保留完整命令。`development/gen-compile-db.sh` 按 ToolSpec 选择 GCC 或 MinGW，用固定的 `-Wall -Wextra` 替代用户参数，生成 clangd 数据库。
+工具级参数整体替换继承的参数。执行和缓存指纹使用相同的生效命令。`development/build-tool.sh` 只读构建环境变量，`development/gen-compile-db.sh` 使用固定的 GCC 或 MinGW 和 `-Wall -Wextra`，两者均不读取用户配置。
 
 ## DXVK 与 NVAPI
 

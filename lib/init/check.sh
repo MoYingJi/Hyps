@@ -7,6 +7,10 @@ __INIT_CHECK_SH_LOADED=1
 source "$SCRIPT_DIR/libs.sh"
 #shellcheck source=../config.sh
 source "$SCRIPT_DIR/config.sh"
+#shellcheck source=../config/build.sh
+source "$SCRIPT_DIR/config/build.sh"
+#shellcheck source=../utils/string.sh
+source "$SCRIPT_DIR/utils/string.sh"
 #shellcheck source=../utils/toolspec.sh
 source "$SCRIPT_DIR/utils/toolspec.sh"
 #shellcheck source=../utils/toolspec_build.sh
@@ -174,27 +178,35 @@ init_check_system() {
 }
 
 _init_check_compiler() {
-    local name="$1" key="$2" purpose="$3" detail executable path
+    local name="$1" chain="$2" tool="${3:-}" detail executable path
     local standard_flag="-std=$HYPS_DEFAULT_C_STANDARD"
     local -a compiler=()
-    shift 3
 
     if detail="$(
-        build_read_args "$key" compiler "$@" || exit 1
+        if [[ -n "$tool" ]]; then
+            toolspec_load "$PROJECT_ROOT/tools/$tool" || exit 1
+            chain="$TOOLSPEC_TOOLCHAIN"
+            standard_flag="-std=$TOOLSPEC_C_STANDARD"
+        fi
+        build_read_args "$tool" "$chain" CC compiler || exit 1
         executable="${compiler[0]:-}"
         if ! path="$(type -P -- "$executable" 2>/dev/null)"; then
-            printf '编译 %s 需要 %s\n' "$purpose" "${executable:-可执行的编译器}"
+            printf '未找到 %s\n' "${executable:-可执行的编译器}"
             exit 1
         fi
+        if (( ${#compiler[@]} > 1 )); then
+            path="$(quote_args "$path" "${compiler[@]:1}")"
+            path="${path% }"
+        fi
         if ! toolspec_probe_c compiler '' "$standard_flag" >/dev/null 2>&1; then
-            printf '%s 无法使用 %s 编译（%s）\n' "$path" "$standard_flag" "$key"
+            printf '%s 无法使用 %s 编译\n' "$path" "$standard_flag"
             exit 1
         fi
         printf '%s（支持 %s）\n' "$path" "$standard_flag"
     )"; then
         init_check_add commands ok "$name" "$detail"
     else
-        init_check_add commands warn "$name" "${detail:-无法解析 $key}"
+        init_check_add commands warn "$name" "${detail:-无法解析编译器配置}"
     fi
 }
 
@@ -220,8 +232,18 @@ init_check_commands() {
         init_check_add commands warn "提权工具" "未安装 sudo / pkexec：帧率解锁、RAPL 等功能不可用"
     fi
 
-    _init_check_compiler "宿主 C 编译器" compile.CC "fpsunlock、xwin-watch 和 Vulkan 伪装层" HYPS_CC CC
-    _init_check_compiler "MinGW C 编译器" compile.mingw.CC "终末地替身和 DLL 注入器" HYPS_MINGW_CC
+    _init_check_compiler "宿主默认 C 编译器" host
+    _init_check_compiler "MinGW 默认 C 编译器" mingw
+    local key tool
+    local -a overrides=()
+    config_keys overrides explicit compile.tool
+    for key in "${overrides[@]}"; do
+        [[ "$key" == *.CC ]] || continue
+        config_is_declared "$key" || continue
+        tool="${key#compile.tool.}"
+        tool="${tool%.CC}"
+        _init_check_compiler "$tool C 编译器" "" "$tool"
+    done
     init_check_cmd_group commands warn "getcap/setcap" "fpsunlock 需要 cap_sys_ptrace" 0 getcap setcap
     init_check_command commands warn "pkg-config" pkg-config "未安装（xwin-watch 自动检测图形接口需要）"
     init_check_command commands warn "python3" python3 "未安装：星铁注册表解帧、原神 D3D12 补丁需要"

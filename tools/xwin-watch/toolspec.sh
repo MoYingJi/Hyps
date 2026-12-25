@@ -14,11 +14,14 @@ TOOLSPEC_LICENSES=(
 )
 TOOLSPEC_PREBUILT_LIBS=(libX11.so.6 libwayland-client.so.0)
 
-TOOLSPEC_SOURCES=(xwin-watch.c)
+TOOLSPEC_SOURCES=(xwin-watch.c watch.c)
 TOOLSPEC_INCLUDES=(.)
 TOOLSPEC_DEPS=(
     backends.h
-    wayland.h
+    common.h
+    watch.h
+    window.h
+    backends/wayland/wayland.h
     generated/wlr-foreign-toplevel-management-unstable-v1.h
     generated/ext-foreign-toplevel-list-v1.h
     generated/plasma-window-management.h
@@ -26,18 +29,18 @@ TOOLSPEC_DEPS=(
 TOOLSPEC_BACKENDS=(x11 wayland)
 
 TOOLSPEC_BACKEND_x11_PKG=x11
-TOOLSPEC_BACKEND_x11_SOURCES=(x11-backend.c)
+TOOLSPEC_BACKEND_x11_SOURCES=(backends/x11.c)
 TOOLSPEC_BACKEND_x11_DEFINES=(HAVE_X11)
 TOOLSPEC_BACKEND_x11_LIBS=(-lX11)
 
 TOOLSPEC_BACKEND_wayland_PKG=wayland-client
 TOOLSPEC_BACKEND_wayland_SOURCES=(
-    wayland.c
-    wlr-backend.c
+    backends/wayland/wayland.c
+    backends/wayland/wlr.c
     generated/wlr-foreign-toplevel-management-unstable-v1.c
-    ext-backend.c
+    backends/wayland/ext.c
     generated/ext-foreign-toplevel-list-v1.c
-    plasma-backend.c
+    backends/wayland/plasma.c
     generated/plasma-window-management.c
 )
 TOOLSPEC_BACKEND_wayland_DEFINES=(HAVE_WAYLAND HAVE_WLR HAVE_EXT HAVE_PLASMA)

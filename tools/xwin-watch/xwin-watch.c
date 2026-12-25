@@ -3,271 +3,58 @@
 
 // 编译: 参考项目的 lib/shared/xwin_watch.sh
 //
-// 主循环通过 poll 等待窗口事件
+// 主循环通过 ppoll 等待窗口事件
 // -a 只限制首次出现的等待时间
 // 窗口每次消失时，-g 都从头计时，期间窗口重现则取消本次倒计时
 // Wayland 与 X11 都通过统一的 window_backend_t 接口接入，可同时启用互为兜底
 
-#include <poll.h>
+#define _GNU_SOURCE
+
+#include <errno.h>
+#include <getopt.h>
+#include <limits.h>
+#include <locale.h>
 #include <signal.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <errno.h>
-#include <limits.h>
 #include <time.h>
-#include <locale.h>
-#include <getopt.h>
 
 #include "backends.h"
-
-static constexpr int MAX_BACKENDS = 2;
+#include "common.h"
+#include "watch.h"
 
 typedef struct {
-    const char *target_window;
+    window_filter_t filter;
     int appear_timeout;
     int close_grace_period;
-    bool watch_closed; // false 时窗口出现后立即退出，不再等待关闭
-} app_config_t;
+    bool watch_closed;
+} options_t;
 
-// 函数声明
-static bool parse_arguments(int argc, char *argv[]);
-static void print_usage(const char *program_name);
-static void print_arguments();
-static void log_timestamped(const char *fmt, ...);
-static void emit_event(const char *event);
-static bool check_window_exists(const char *target_window);
-static void close_displays();
-static void handle_signal_and_exit(int signum);
-static void signal_handler(int signum);
-static void add_backend(const window_backend_t *backend);
-static int64_t monotonic_ms();
-static int wait_poll_timeout_ms();
-
-// 全局变量
-static volatile sig_atomic_t g_signal_received = 0;
-static bool g_window_found = false;
-static int64_t g_wait_start_ms;
-static int64_t g_deadline_ms; // 首次出现或确认关闭的截止时间，0 表示没有超时
-
-static const window_backend_t *g_backends[MAX_BACKENDS];
-static int g_backend_count = 0;
-
-// 状态机: 处理一次检查结果，返回 -1 表示继续，>=0 表示退出码
-static int handle_state(bool found);
-
-static app_config_t g_config = {
-    .target_window = nullptr,
-    .appear_timeout = 0,
-    .close_grace_period = 0,
-    .watch_closed = false
-};
-
-int main(const int argc, char *argv[]) {
-    // 必须设置 locale，否则 Xutf8TextPropertyToTextList 无法转换 UTF-8 窗口标题
-    setlocale(LC_ALL, "");
-
-    if (!parse_arguments(argc, argv)) {
-        return EXIT_FAILURE;
-    }
-
-    print_arguments();
-
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, signal_handler);
-
-    // 初始化所有已编译的后端 (Wayland 优先，X11 兜底)
+static bool (*const openers[])(window_backend_t *) = {
 #ifdef HAVE_WAYLAND
-    add_backend(&wayland_backend);
+    wayland_open,
 #endif
 #ifdef HAVE_X11
-    add_backend(&x11_backend);
+    x11_open,
 #endif
+#if !defined(HAVE_WAYLAND) && !defined(HAVE_X11)
+    nullptr,
+#endif
+};
 
-    if (g_backend_count == 0) {
-        fprintf(stderr, "无法打开 X Display 或 Wayland Display\n");
-        return EXIT_FAILURE;
-    }
+static constexpr size_t BACKEND_COUNT = ARRAY_LEN(openers);
 
-    // 进入事件循环前先派发并检查一次，避免已存在的窗口要等事件
-    g_wait_start_ms = monotonic_ms();
-    if (g_config.appear_timeout > 0) {
-        g_deadline_ms = g_wait_start_ms + g_config.appear_timeout * 1000;
-    }
-    for (int i = 0; i < g_backend_count; i++) {
-        g_backends[i]->dispatch();
-    }
-    {
-        const bool found = check_window_exists(g_config.target_window);
-        const int rc = handle_state(found);
-        if (rc >= 0) {
-            return rc;
-        }
-    }
-    if (!g_window_found) {
-        log_timestamped("等待窗口出现");
-    }
+typedef struct {
+    window_backend_t backends[BACKEND_COUNT];
+    struct pollfd fds[BACKEND_COUNT];
+    bool pending;
+} backend_set_t;
 
-    while (true) {
-        handle_signal_and_exit(g_signal_received);
+static volatile sig_atomic_t received_signal;
 
-        struct pollfd pfds[MAX_BACKENDS];
-        int n = 0;
-        for (int i = 0; i < g_backend_count; i++) {
-            const int fd = g_backends[i]->fd();
-            if (fd >= 0) {
-                pfds[n].fd = fd;
-                pfds[n].events = POLLIN;
-                n++;
-            }
-        }
-
-        const int rc = poll(pfds, n, wait_poll_timeout_ms());
-        if (rc < 0) {
-            // poll 被信号中断，回到循环开头处理信号
-            continue;
-        }
-
-        // 事件唤醒或超时唤醒都先派发事件，保持窗口列表最新
-        for (int i = 0; i < g_backend_count; i++) {
-            g_backends[i]->dispatch();
-        }
-
-        const bool found = check_window_exists(g_config.target_window);
-        const int state_rc = handle_state(found);
-        if (state_rc >= 0) {
-            return state_rc;
-        }
-    }
-}
-
-static int64_t monotonic_ms() {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
-static int wait_poll_timeout_ms() {
-    if (!g_deadline_ms) {
-        return -1;
-    }
-    const int64_t remaining = g_deadline_ms - monotonic_ms();
-    return remaining > 0 ? (int)remaining : 0;
-}
-
-// 尝试初始化一个后端，成功则加入列表；只打印当前实际应用的那个 (第一个成功初始化的后端)
-static void add_backend(const window_backend_t *backend) {
-    if (g_backend_count >= MAX_BACKENDS || !backend->init()) {
-        return;
-    }
-    if (g_backend_count == 0) {
-        fprintf(stderr, "窗口检测: %s\n", backend->name());
-    }
-    g_backends[g_backend_count++] = backend;
-}
-
-static void signal_handler(const int signum) {
-    g_signal_received = signum;
-}
-
-// 状态机: 处理一次检查结果，返回 -1 表示继续，>=0 表示退出码
-// 事件通过 stdout 逐行输出 (exists/closed/failed)，由调用方 (bash) 读取并分发回调
-static int handle_state(const bool found) {
-    handle_signal_and_exit(g_signal_received);
-    const int64_t now = monotonic_ms();
-    if (!g_window_found) {
-        if (found) {
-            if (g_config.appear_timeout > 0) {
-                log_timestamped("窗口出现，监测已开始 (等待 %ld 秒)", (long)((now - g_wait_start_ms) / 1000));
-            } else {
-                log_timestamped("窗口出现，监测已开始");
-            }
-            emit_event("exists");
-            if (!g_config.watch_closed) {
-                close_displays();
-                return EXIT_SUCCESS;
-            }
-            g_window_found = true;
-            g_deadline_ms = 0;
-        } else if (g_deadline_ms && now >= g_deadline_ms) {
-            log_timestamped("窗口出现超时 (%d 秒) 已到，退出", g_config.appear_timeout);
-            emit_event("failed");
-            close_displays();
-            return EXIT_FAILURE;
-        }
-        return -1;
-    }
-
-    if (found) {
-        if (g_deadline_ms) {
-            log_timestamped("窗口重新出现，取消关闭倒计时");
-            g_deadline_ms = 0;
-        }
-        return -1;
-    }
-
-    // 仅首次消失时开始计时，其他窗口的事件不能推迟关闭
-    if (g_config.close_grace_period > 0 && !g_deadline_ms) {
-        g_deadline_ms = now + g_config.close_grace_period * 1000;
-        log_timestamped("窗口消失，等待 %d 秒确认关闭", g_config.close_grace_period);
-    }
-    if (now < g_deadline_ms) {
-        return -1;
-    }
-    log_timestamped("窗口已关闭，监测结束");
-    emit_event("closed");
-    close_displays();
-    return EXIT_SUCCESS;
-}
-
-static bool parse_arguments(const int argc, char *argv[]) {
-    bool w_flag = false;
-    int opt;
-    while ((opt = getopt(argc, argv, "w:a:cg:")) != -1) {
-        switch (opt) {
-            case 'w': {
-                g_config.target_window = optarg;
-                w_flag = true;
-                break;
-            }
-            case 'a':
-            case 'g': {
-                char *endptr;
-                errno = 0;
-                const long timeout = strtol(optarg, &endptr, 10);
-                if (endptr == optarg || *endptr != '\0' || errno == ERANGE ||
-                    timeout < (opt == 'g' ? 0 : INT_MIN) || timeout > INT_MAX / 1000) {
-                    fprintf(stderr, "错误: 无效的%s（最大 %d 秒）: %s\n",
-                            opt == 'g' ? "关闭宽限期" : "窗口出现超时时间", INT_MAX / 1000, optarg);
-                    return false;
-                }
-                if (opt == 'g') {
-                    g_config.close_grace_period = (int)timeout;
-                } else {
-                    g_config.appear_timeout = (int)timeout;
-                }
-                break;
-            }
-            case 'c': {
-                g_config.watch_closed = true;
-                break;
-            }
-            default: {
-                print_usage(argv[0]);
-                return false;
-            }
-        }
-    }
-
-    // 检查参数是否完整
-    if (!w_flag) {
-        fprintf(stderr, "错误: 缺少必要参数\n");
-        print_usage(argv[0]);
-        return false;
-    }
-
-    return true;
+static void signal_handler(int signum) {
+    received_signal = signum;
 }
 
 static void print_usage(const char *program_name) {
@@ -283,26 +70,51 @@ static void print_usage(const char *program_name) {
     fprintf(stderr, "\n事件通过 stdout 逐行输出: exists / closed / failed，其余日志输出到 stderr\n");
 }
 
-static void print_arguments() {
-    fprintf(stderr, "窗口名称: %s\n", g_config.target_window);
-    if (g_config.appear_timeout > 0) {
-        fprintf(stderr, "窗口出现超时: %d 秒\n", g_config.appear_timeout);
-    }
-}
-
-static void handle_signal_and_exit(const int signum) {
-    if (signum) {
-        log_timestamped("收到信号 %d，开始清理...", signum);
-
-        // 主动停止监控不能触发窗口关闭回调
-        if (!g_window_found) {
-            emit_event("failed");
+static bool parse_arguments(const int argc, char *argv[], options_t *opts) {
+    int opt;
+    while ((opt = getopt(argc, argv, "w:a:cg:")) != -1) {
+        switch (opt) {
+            case 'w': {
+                opts->filter.title = optarg;
+                break;
+            }
+            case 'a':
+            case 'g': {
+                char *endptr;
+                errno = 0;
+                const long timeout = strtol(optarg, &endptr, 10);
+                if (endptr == optarg || *endptr != '\0' || errno == ERANGE ||
+                    timeout < (opt == 'g' ? 0 : INT_MIN) || timeout > INT_MAX / 1000) {
+                    fprintf(stderr, "错误: 无效的%s（最大 %d 秒）: %s\n",
+                            opt == 'g' ? "关闭宽限期" : "窗口出现超时时间", INT_MAX / 1000, optarg);
+                    return false;
+                }
+                if (opt == 'g') {
+                    opts->close_grace_period = (int)timeout;
+                } else {
+                    opts->appear_timeout = (int)timeout;
+                }
+                break;
+            }
+            case 'c': {
+                opts->watch_closed = true;
+                break;
+            }
+            default: {
+                print_usage(argv[0]);
+                return false;
+            }
         }
-
-        close_displays();
-
-        exit(signum);
     }
+
+    // 检查参数是否完整
+    if (!opts->filter.title) {
+        fprintf(stderr, "错误: 缺少必要参数\n");
+        print_usage(argv[0]);
+        return false;
+    }
+
+    return true;
 }
 
 // 输出带时间戳的日志到 stderr，不干扰 stdout 上的事件流
@@ -326,18 +138,141 @@ static void emit_event(const char *event) {
     fflush(stdout);
 }
 
-static void close_displays() {
-    for (int i = 0; i < g_backend_count; i++) {
-        g_backends[i]->close();
-    }
-    g_backend_count = 0;
+static int64_t monotonic_ms() {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-static bool check_window_exists(const char *target_window) {
-    for (int i = 0; i < g_backend_count; i++) {
-        if (g_backends[i]->check(target_window)) {
-            return true;
+// 在检查退出标志和进入 ppoll 之间屏蔽信号，避免错过最后一次唤醒
+static int wait_events(struct pollfd *fds, size_t count, int timeout_ms) {
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGINT);
+    sigaddset(&blocked, SIGTERM);
+    if (sigprocmask(SIG_BLOCK, &blocked, &previous) < 0) return -1;
+
+    const struct timespec timeout = {
+        .tv_sec = timeout_ms / 1000,
+        .tv_nsec = (timeout_ms % 1000) * 1000000L,
+    };
+    const int rc = received_signal ? 0 : ppoll(fds, count, timeout_ms < 0 ? nullptr : &timeout, &previous);
+    const int error = errno;
+    if (sigprocmask(SIG_SETMASK, &previous, nullptr) < 0) return -1;
+    errno = error;
+    return rc;
+}
+
+static window_presence_t query_windows(backend_set_t *set, const window_filter_t *filter) {
+    window_presence_t result = WINDOW_ABSENT;
+    set->pending = false;
+    for (size_t i = 0; i < BACKEND_COUNT; ++i) {
+        window_backend_t *backend = &set->backends[i];
+        struct pollfd *fd = &set->fds[i];
+        if (fd->fd < 0) continue;
+        if (fd->revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            log_timestamped("%s 连接异常", backend->name);
+            return WINDOW_UNKNOWN;
+        }
+        const window_presence_t presence = backend->query(backend, fd->revents, filter);
+        if (presence == WINDOW_UNKNOWN) {
+            log_timestamped("%s 查询窗口失败", backend->name);
+            return WINDOW_UNKNOWN;
+        }
+        if (presence == WINDOW_PRESENT) result = WINDOW_PRESENT;
+        fd->events = backend->events;
+        if (backend->pending) set->pending = true;
+    }
+    return result;
+}
+
+static int run_loop(const options_t *opts, backend_set_t *set) {
+    const int64_t start = monotonic_ms();
+    watch_t watch = watch_start(start, opts->appear_timeout > 0 ? opts->appear_timeout * 1000 : 0,
+                                opts->close_grace_period * 1000);
+    // 首轮直接检查已有窗口，之后由窗口事件或截止时间唤醒
+    while (!received_signal) {
+        const window_presence_t presence = query_windows(set, &opts->filter);
+        if (received_signal) break;
+        if (presence == WINDOW_UNKNOWN) {
+            emit_event("failed");
+            return EXIT_FAILURE;
+        }
+        const int64_t now = monotonic_ms();
+        switch (watch_update(&watch, presence == WINDOW_PRESENT, now)) {
+            case WATCH_EXISTS:
+                log_timestamped("窗口出现 (等待 %ld 秒)", (long)((now - start) / 1000));
+                emit_event("exists");
+                if (!opts->watch_closed) return EXIT_SUCCESS;
+                break;
+            case WATCH_GRACE_STARTED:
+                log_timestamped("窗口消失，等待 %d 秒确认关闭", opts->close_grace_period);
+                break;
+            case WATCH_RESTORED:
+                log_timestamped("窗口重新出现，取消关闭倒计时");
+                break;
+            case WATCH_CLOSED:
+                log_timestamped("窗口已关闭，监测结束");
+                emit_event("closed");
+                return EXIT_SUCCESS;
+            case WATCH_TIMEOUT:
+                log_timestamped("窗口出现超时 (%d 秒)，退出", opts->appear_timeout);
+                emit_event("failed");
+                return EXIT_FAILURE;
+            case WATCH_NONE:
+                break;
+        }
+
+        int rc;
+        do {
+            const int timeout = set->pending ? 0 : watch_timeout_ms(&watch, monotonic_ms());
+            rc = wait_events(set->fds, BACKEND_COUNT, timeout);
+        } while (rc < 0 && errno == EINTR && !received_signal);
+        if (received_signal) break;
+        if (rc < 0) {
+            perror("等待窗口事件失败");
+            emit_event("failed");
+            return EXIT_FAILURE;
         }
     }
-    return false;
+    // 主动停止监控不能触发窗口关闭回调
+    log_timestamped("收到信号 %d，停止监控", received_signal);
+    if (watch.state == WATCH_WAITING) emit_event("failed");
+    return received_signal;
+}
+
+int main(int argc, char *argv[]) {
+    setlocale(LC_ALL, "");
+    options_t opts = {};
+    if (!parse_arguments(argc, argv, &opts)) return EXIT_FAILURE;
+    fprintf(stderr, "窗口名称: %s\n", opts.filter.title);
+    if (opts.appear_timeout > 0) fprintf(stderr, "窗口出现超时: %d 秒\n", opts.appear_timeout);
+
+    struct sigaction sa = {.sa_handler = signal_handler};
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGINT, &sa, nullptr) < 0 || sigaction(SIGTERM, &sa, nullptr) < 0) {
+        perror("安装信号处理器失败");
+        return EXIT_FAILURE;
+    }
+
+    backend_set_t set = {};
+    bool available = false;
+    for (size_t i = 0; i < BACKEND_COUNT; ++i) {
+        window_backend_t *backend = &set.backends[i];
+        set.fds[i].fd = -1;
+        if (!openers[i] || !openers[i](backend)) continue;
+        set.fds[i].fd = backend->fd;
+        fprintf(stderr, "窗口检测: %s\n", backend->name);
+        available = true;
+    }
+    if (!available) {
+        fprintf(stderr, "无法打开 X Display 或 Wayland Display\n");
+        return EXIT_FAILURE;
+    }
+    const int result = run_loop(&opts, &set);
+    for (size_t i = 0; i < BACKEND_COUNT; ++i) {
+        window_backend_t *backend = &set.backends[i];
+        if (backend->close) backend->close(backend->data);
+    }
+    return result;
 }

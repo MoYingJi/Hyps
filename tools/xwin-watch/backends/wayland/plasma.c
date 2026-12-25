@@ -1,38 +1,16 @@
 #ifdef HAVE_PLASMA
-#include <stdlib.h>
-#include <string.h>
-#include <wayland-client.h>
 
 #include "generated/plasma-window-management.h"
 #include "wayland.h"
 
-static constexpr uint32_t PLASMA_MAX_VERSION = 18;
-
-typedef struct plasma_toplevel {
-    struct plasma_toplevel *next;
-    struct org_kde_plasma_window *handle;
-    char *title;
-    bool dead;
-} plasma_toplevel_t;
-
-static struct org_kde_plasma_window_management *g_plasma_wm = nullptr;
-static plasma_toplevel_t *g_plasma_toplevels = nullptr;
-
 static void plasma_handle_title(void *data, struct org_kde_plasma_window *window, const char *title) {
     (void)window;
-    plasma_toplevel_t* const node = data;
-    free(node->title);
-    node->title = strdup(title);
+    wayland_window_title(data, title);
 }
 
 static void plasma_handle_unmapped(void *data, struct org_kde_plasma_window *window) {
-    (void)window;
-    plasma_toplevel_t* const node = data;
-    if (node->handle) {
-        org_kde_plasma_window_destroy(node->handle);
-        node->handle = nullptr;
-    }
-    node->dead = true;
+    org_kde_plasma_window_destroy(window);
+    wayland_window_remove(data);
 }
 
 static void plasma_noop(void *data, struct org_kde_plasma_window *window) {
@@ -103,28 +81,21 @@ static const struct org_kde_plasma_window_listener plasma_window_listener = {
     .client_geometry = plasma_noop_geometry,
 };
 
-static void plasma_add_window(struct org_kde_plasma_window *window) {
-    plasma_toplevel_t *node = calloc(1, sizeof(plasma_toplevel_t));
-    if (!node) {
-        org_kde_plasma_window_destroy(window);
-        return;
+static void plasma_add_window(wayland_windows_t *windows, struct org_kde_plasma_window *window) {
+    wayland_window_t *node = wayland_window_add(windows, window);
+    if (node && org_kde_plasma_window_add_listener(window, &plasma_window_listener, node) < 0) {
+        windows->failed = true;
     }
-    node->handle = window;
-    node->next = g_plasma_toplevels;
-    g_plasma_toplevels = node;
-    org_kde_plasma_window_add_listener(window, &plasma_window_listener, node);
 }
 
 static void plasma_wm_window(void *data, struct org_kde_plasma_window_management *wm, uint32_t id) {
-    (void)data;
-    plasma_add_window(org_kde_plasma_window_management_get_window(wm, id));
+    plasma_add_window(data, org_kde_plasma_window_management_get_window(wm, id));
 }
 
 static void plasma_wm_window_with_uuid(void *data, struct org_kde_plasma_window_management *wm, uint32_t id,
                                        const char *uuid) {
-    (void)data;
     (void)id;
-    plasma_add_window(org_kde_plasma_window_management_get_window_by_uuid(wm, uuid));
+    plasma_add_window(data, org_kde_plasma_window_management_get_window_by_uuid(wm, uuid));
 }
 
 static void plasma_wm_noop(void *data, struct org_kde_plasma_window_management *wm) {
@@ -159,59 +130,13 @@ static const struct org_kde_plasma_window_management_listener plasma_wm_listener
     .stacking_order_changed_2 = plasma_wm_noop,
 };
 
-static void plasma_bind(struct wl_registry *registry, uint32_t name, uint32_t version) {
-    uint32_t bind_version = version < PLASMA_MAX_VERSION ? version : PLASMA_MAX_VERSION;
-    g_plasma_wm = (struct org_kde_plasma_window_management *)wl_registry_bind(
-        registry, name, &org_kde_plasma_window_management_interface, bind_version);
-    org_kde_plasma_window_management_add_listener(g_plasma_wm, &plasma_wm_listener, nullptr);
+static int plasma_listen(void *manager, wayland_windows_t *windows) {
+    return org_kde_plasma_window_management_add_listener(manager, &plasma_wm_listener, windows);
 }
 
-static bool plasma_check(const char *target_window) {
-    bool found = false;
-    for (plasma_toplevel_t **link = &g_plasma_toplevels; *link;) {
-        plasma_toplevel_t *node = *link;
-        if (node->dead) {
-            *link = node->next;
-            free(node->title);
-            free(node);
-            continue;
-        }
-        if (!found && node->title && strcmp(node->title, target_window) == 0) {
-            found = true;
-        }
-        link = &node->next;
-    }
-    return found;
-}
-
-static void plasma_close() {
-    if (g_plasma_wm) {
-        org_kde_plasma_window_management_destroy(g_plasma_wm);
-        g_plasma_wm = nullptr;
-    }
-    plasma_toplevel_t *node = g_plasma_toplevels;
-    while (node) {
-        plasma_toplevel_t *next = node->next;
-        if (node->handle) {
-            org_kde_plasma_window_destroy(node->handle);
-        }
-        free(node->title);
-        free(node);
-        node = next;
-    }
-    g_plasma_toplevels = nullptr;
-}
-
-static wayland_extension_t g_plasma_extension = {
-    .name = "org_kde_plasma_window_management",
-    .max_version = PLASMA_MAX_VERSION,
-    .bind = plasma_bind,
-    .check = plasma_check,
-    .close = plasma_close,
+const wayland_extension_t plasma_extension = {
+    .interface = &org_kde_plasma_window_management_interface,
+    .max_version = 18,
+    .listen = plasma_listen,
 };
-
-[[gnu::constructor]] static void plasma_register() {
-    g_plasma_extension.interface_name = org_kde_plasma_window_management_interface.name;
-    wayland_register_extension(&g_plasma_extension);
-}
 #endif

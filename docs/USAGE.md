@@ -67,13 +67,15 @@
 
 省略游戏名可查全局配置，加 `--prefix taskset` 可限定范围。`schema` 在初始化前也可用。游戏和 Runner 的安装情况在启动时检查。
 
+对于简单字符串，`key=value`、`key = value` 和 `key = "value"` 等价。
+
 同名键按**游戏 > Runner 预设 > 全局**取值，数组整体替换。默认值只补缺失项，空字符串、`false` 和 `[]` 都算已设置。相对路径以项目根目录为准，`path` 类型支持 `~/`。
 
 ### 配置节
 
 `[前缀]` 为后续键设置前缀，下一节替换前缀，单独一行 `[]` 返回根配置。空行和注释不会结束配置节。
 
-例如，在 [DLSS 示例](../config/config.example.conf) 的 `[dxvk.nvapi.drs]` 下逐行粘贴 `key=value`，游戏可单独覆盖某一项。要直接使用整串设置，在节外写 `env.DXVK_NVAPI_DRS_SETTINGS = "ngx_dlss_sr_override=on,ngx_dlss_fg_override=on"`，它会覆盖逐项设置。旧的 `dxvk.nvapi.drs.settings` 数组仍可用，避免重复指定同一项。
+例如，在 `[dxvk.nvapi.drs]` 下写 `ngx_dlss_sr_override = "on"`，等同于在根配置写 `dxvk.nvapi.drs.ngx_dlss_sr_override = "on"`。更多关于 `dxvk.nvapi.drs` 的配置，详见 [DLSS 预设](CONFIGURATION.md#dlss-预设)。
 
 ### 模板与转义
 

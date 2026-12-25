@@ -162,6 +162,12 @@ dxvk.gpu_identity.dxgi.preset = "rtx-5090"
 #dxvk.gpu_identity.d3d9.preset = "rtx-5090"
 ```
 
+### DLSS 预设
+
+在 `[dxvk.nvapi.drs]` 下可直接粘贴 [DXVK-NVAPI 官方 Wiki](https://github.com/jp7677/dxvk-nvapi/wiki/Passing-driver-settings) 示例中 `DXVK_NVAPI_DRS_SETTINGS=` 后的 `key=value`，每行一项。游戏配置可逐项覆盖，见[示例配置](../config/config.example.conf)。
+
+从 DLSS 4.5 起，`ngx_dlss_sr_override_render_preset_selection=render_preset_latest` 对应 NVIDIA App 的「推荐」，会按游戏内档位自动选择超分辨率模型。按 [NVIDIA 的 DLSS 4.5 推荐规则](https://www.nvidia.com/en-us/geforce/news/dlss-4-5-geforce-game-ready-driver/)，DLAA、质量和平衡用 K，性能用 M，超级性能用 L。要让所有档位都用 M，可将值改为 `render_preset_m`。
+
 ### DLSS 多帧生成
 
 部分游戏可能还需设置 `dxvk.nvapi.gpu_arch = "GB200"`，让 NVAPI 报告 Blackwell 架构。多帧生成是否可用仍取决于游戏、运行器、驱动和 NGX。

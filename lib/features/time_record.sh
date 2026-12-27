@@ -71,7 +71,10 @@ feat_time_record_end() {
 
     log_info time-record "本次游戏时长 $((current_dur)) 秒"
 
-    mkdir_if_missing "$time_record_data_dir" || die 1 time-record "无法创建时间记录目录: $time_record_data_dir"
+    mkdir_if_missing "$time_record_data_dir" || {
+        log_error time-record "无法创建时间记录目录: $time_record_data_dir"
+        return 1
+    }
 
     total_dur="$(time_record_total_dur "$time_record_data_dir")"
     total_dur="$(( total_dur + current_dur ))"

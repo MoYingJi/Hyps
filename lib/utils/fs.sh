@@ -42,6 +42,33 @@ file_replace_atomic() {
     fi
 }
 
+# 把 src 内的条目移动到 dst，存在同名条目时不做任何移动并返回 1
+# 同名目录不递归合并，避免在目标里套出同名层
+move_dir_contents() {
+    local src="$1"
+    local dst="$2"
+    local entry name
+    local -a entries=()
+
+    shopt -s dotglob nullglob
+    entries=("$src"/*)
+    shopt -u dotglob nullglob
+    [ "${#entries[@]}" -gt 0 ] || return 0
+
+    for entry in "${entries[@]}"; do
+        name="${entry##*/}"
+        if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+            log_warn "无法移动 '$entry': '$dst/$name' 已存在"
+            return 1
+        fi
+    done
+
+    if ! mv -- "${entries[@]}" "$dst"/; then
+        log_warn "无法移动 '$src' 中的内容到 '$dst'"
+        return 1
+    fi
+}
+
 try_link_dir() {
     local src="$1"
     local dst="$2"
@@ -70,16 +97,20 @@ try_link_dir() {
 
     if [ -d "$dst" ] && [ ! -L "$dst" ]; then
         if [ "$(ls -A "$dst")" ]; then
-            shopt -s dotglob
-            mv "$dst"/* "$src"/ || log_warn "无法移动 '$dst' 中的内容到 '$src'"
-            shopt -u dotglob
+            move_dir_contents "$dst" "$src" || return 1
         fi
 
-        rmdir "$dst"
+        if ! rmdir -- "$dst"; then
+            log_warn "无法删除目录 '$dst'"
+            return 1
+        fi
     fi
 
     mkdir_parent "$dst" || return 1
-    ln -sn "$src" "$dst"
+    if ! ln -sn "$src" "$dst"; then
+        log_warn "无法创建链接 '$dst' -> '$src'"
+        return 1
+    fi
 }
 
 # 输出目录占用的磁盘字节数，目录不存在时输出 0

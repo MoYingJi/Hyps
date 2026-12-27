@@ -13,9 +13,7 @@ feat_pfx_link_prepare() {
 
     if [ ! -d "$prefix" ]; then
         [ -e "$prefix" ] && die 1 pfx-link "游戏前缀路径 '$prefix' 已存在，但不是目录"
-        set -e
-        mkdir -p "$prefix"
-        set +e
+        mkdir -p "$prefix" || die 1 pfx-link "无法创建游戏前缀目录 '$prefix'"
     fi
 
     if [ -L "$prefix/pfx" ]; then
@@ -38,27 +36,19 @@ feat_pfx_link_prepare() {
 
         if [ -d "$prefix/pfx/dosdevices" ]; then
             log_warn pfx-link "'$prefix/pfx' 是一个 Wine 前缀，移动其内容到 '$prefix' 并创建链接"
-            set -e
-            shopt -s dotglob
-            mv "$prefix/pfx/"* "$prefix/"
-            shopt -u dotglob
-            rmdir "$prefix/pfx"
-            ln -s . "$prefix/pfx"
-            set +e
+            move_dir_contents "$prefix/pfx" "$prefix" || die 1 pfx-link "无法移动 '$prefix/pfx' 中的内容到 '$prefix'"
+            rmdir -- "$prefix/pfx" || die 1 pfx-link "无法删除移动后的 '$prefix/pfx'"
+            ln -s . "$prefix/pfx" || die 1 pfx-link "无法创建前缀链接 '$prefix/pfx'"
             return 0
         fi
 
         log_warn pfx-link "'$prefix/pfx' 已存在，备份它到 '$prefix/pfx.bak' 并创建链接"
-        set -e
-        mv "$prefix/pfx" "$prefix/pfx.bak"
-        ln -s . "$prefix/pfx"
-        set +e
+        mv -- "$prefix/pfx" "$prefix/pfx.bak" || die 1 pfx-link "无法备份 '$prefix/pfx' 到 '$prefix/pfx.bak'"
+        ln -s . "$prefix/pfx" || die 1 pfx-link "无法创建前缀链接 '$prefix/pfx'"
         return 0
     fi
 
-    set -e
-    ln -s . "$prefix/pfx"
-    set +e
+    ln -s . "$prefix/pfx" || die 1 pfx-link "无法创建前缀链接 '$prefix/pfx'"
 }
 
 register_hook prepare feat_pfx_link_prepare 10

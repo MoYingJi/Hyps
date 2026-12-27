@@ -326,7 +326,10 @@ command_time_report() {
 
     # 未设置每日刷新时不展示日常相关项，统计日固定为本地 00:00
     local has_daily=0 report_reset reset_display reset_expr
-    config_read features.time_record.today.reset report_reset 2>/dev/null || true
+    local -A report_reset_result=()
+    config_resolve features.time_record.today.reset report_reset_result \
+        || die 1 time-report "无法读取每日刷新时间配置: $game_name"
+    report_reset="${report_reset_result[value]:-}"
     if [ -n "$report_reset" ] && ! isn "$report_reset"; then
         has_daily=1
         reset_display="$report_reset"

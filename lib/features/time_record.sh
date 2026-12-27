@@ -73,10 +73,10 @@ feat_time_record_end() {
 
     mkdir_if_missing "$time_record_data_dir" || die 1 time-record "无法创建时间记录目录: $time_record_data_dir"
 
-    printf "%s\t%s\n" "$current_start" "$current_end" >> "$time_record_data_dir/history"
-
     total_dur="$(time_record_total_dur "$time_record_data_dir")"
     total_dur="$(( total_dur + current_dur ))"
+
+    printf "%s\t%s\n" "$current_start" "$current_end" >> "$time_record_data_dir/history"
 
     log_info time-record "累计游戏时长 $((total_dur)) 秒"
 

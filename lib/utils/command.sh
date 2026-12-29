@@ -63,7 +63,7 @@ sudo_request() {
         echo "[Hyps] # $quoted_args"
     } >&2
 
-    if [ ! -t 0 ] || isy "$HYPS_FORCE_SUDO_NOTIFY" = "1"; then
+    if [ ! -t 0 ] || isy "$HYPS_FORCE_SUDO_NOTIFY"; then
         if command_exists notify-send; then
             notify-send \
                 --app-name "Hyps" \

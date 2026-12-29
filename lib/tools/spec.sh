@@ -1,12 +1,12 @@
 #!/hint/bash
 
 # ToolSpec: 描述一个 C 工具的编译输入 (源文件, 后端, 宏, 链接库, 额外的开发头文件)
-# 运行时与 development/gen-compile-db.sh 共用; 本文件不依赖日志与配置, 可被单独 source
+# 运行时与开发脚本共用，可独立加载，不依赖日志和配置
 
-[[ -n "${__UTILS_TOOLSPEC_SH_LOADED:-}" ]] && return 0
-#shellcheck source=path.sh
-source "${BASH_SOURCE[0]%toolspec.sh}path.sh" || return 1
-__UTILS_TOOLSPEC_SH_LOADED=1
+[[ -n "${__TOOLS_SPEC_SH_LOADED:-}" ]] && return 0
+#shellcheck source=../utils/path.sh
+source "${BASH_SOURCE[0]%spec.sh}../utils/path.sh" || return 1
+__TOOLS_SPEC_SH_LOADED=1
 
 HYPS_DEFAULT_C_STANDARD=gnu23
 # 公共构建规则变化且无法从工具输入看出时递增
@@ -193,7 +193,7 @@ toolspec_source_hash() (
     printf '%s\n' "${digest%% *}"
 )
 
-# toolspec_resolve 后由发布端和下载端共用，安装路径仍由 feature 决定
+# toolspec_resolve 后由发布端和下载端共用，正式安装时使用 TOOLSPEC_OUTPUT
 toolspec_prebuilt_names() {
     local target suffix backend hash
     [[ "$TOOLSPEC_PREBUILT" == true && "$TOOLSPEC_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1

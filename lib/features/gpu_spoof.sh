@@ -11,8 +11,10 @@ source "$SCRIPT_DIR/shared/graphics_env.sh"
 source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=../utils/host_integrations.sh
 source "$SCRIPT_DIR/utils/host_integrations.sh"
-#shellcheck source=../utils/toolspec_build.sh
-source "$SCRIPT_DIR/utils/toolspec_build.sh"
+#shellcheck source=../tools/spec.sh
+source "$SCRIPT_DIR/tools/spec.sh"
+#shellcheck source=../tools/build.sh
+source "$SCRIPT_DIR/tools/build.sh"
 
 GPU_SPOOF_TOOL="$PROJECT_ROOT/tools/gpu-spoof"
 GPU_SPOOF_LAYER_NAME="VkLayer_gpuspoof"

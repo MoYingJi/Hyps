@@ -3,6 +3,8 @@
 
 #shellcheck source=../libs.sh
 source "$SCRIPT_DIR/libs.sh"
+#shellcheck source=../tools/build.sh
+source "$SCRIPT_DIR/tools/build.sh"
 
 #shellcheck source=../integrations/gryph.sh
 source "$SCRIPT_DIR/integrations/gryph.sh"

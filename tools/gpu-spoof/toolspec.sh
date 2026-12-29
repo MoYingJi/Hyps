@@ -1,8 +1,7 @@
 #!/hint/bash
-# shellcheck disable=SC2034 # 由 lib/utils/toolspec.sh 读取
+# shellcheck disable=SC2034 # 构建系统读取声明
 
-# gpu-spoof: Vulkan 层，改写 vkGetPhysicalDeviceProperties(2) 报出去的显卡身份
-# 编译共享库，使用 pthread_once 初始化层的配置
+# 通过 Vulkan 层修改应用看到的显卡信息
 
 TOOLSPEC_TOOLCHAIN=host
 TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)

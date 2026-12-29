@@ -17,8 +17,8 @@ source "$SCRIPT_DIR/utils/command.sh"
 source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=../utils/exe_alias.sh
 source "$SCRIPT_DIR/utils/exe_alias.sh"
-#shellcheck source=../utils/toolspec_build.sh
-source "$SCRIPT_DIR/utils/toolspec_build.sh"
+#shellcheck source=../tools/build.sh
+source "$SCRIPT_DIR/tools/build.sh"
 #shellcheck source=../utils/wine.sh
 source "$SCRIPT_DIR/utils/wine.sh"
 #shellcheck source=../launch/plan.sh

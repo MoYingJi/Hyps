@@ -1,8 +1,7 @@
 #!/hint/bash
-# shellcheck disable=SC2034 # 由 lib/utils/toolspec.sh 读取
+# shellcheck disable=SC2034 # 构建系统读取声明
 
-# xwin-watch: 窗口监控工具 (见 lib/shared/xwin_watch.sh)
-# 后端由运行时配置或 pkg-config 决定; 这里只描述每个后端的输入
+# 窗口监控，按后端选择源文件和链接库
 
 # 协议文件保留上游的版权和许可声明
 TOOLSPEC_LICENSES=(

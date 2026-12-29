@@ -3,6 +3,12 @@
 
 #shellcheck source=../libs.sh
 source "$SCRIPT_DIR/libs.sh"
+#shellcheck source=../utils/cache.sh
+source "$SCRIPT_DIR/utils/cache.sh"
+#shellcheck source=../tools/spec.sh
+source "$SCRIPT_DIR/tools/spec.sh"
+#shellcheck source=../tools/build.sh
+source "$SCRIPT_DIR/tools/build.sh"
 
 #shellcheck source=../shared/xwin_watch.sh
 source "$SCRIPT_DIR/shared/xwin_watch.sh"

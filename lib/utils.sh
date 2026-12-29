@@ -13,8 +13,6 @@ source "$SCRIPT_DIR/utils/command.sh"
 source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=utils/exe_alias.sh
 source "$SCRIPT_DIR/utils/exe_alias.sh"
-#shellcheck source=utils/toolspec_build.sh
-source "$SCRIPT_DIR/utils/toolspec_build.sh"
 #shellcheck source=utils/fs.sh
 source "$SCRIPT_DIR/utils/fs.sh"
 #shellcheck source=utils/ini.sh

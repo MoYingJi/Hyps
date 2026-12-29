@@ -11,10 +11,12 @@ source "$SCRIPT_DIR/config.sh"
 source "$SCRIPT_DIR/config/build.sh"
 #shellcheck source=../utils/string.sh
 source "$SCRIPT_DIR/utils/string.sh"
-#shellcheck source=../utils/toolspec.sh
-source "$SCRIPT_DIR/utils/toolspec.sh"
-#shellcheck source=../utils/toolspec_build.sh
-source "$SCRIPT_DIR/utils/toolspec_build.sh"
+#shellcheck source=../tools/spec.sh
+source "$SCRIPT_DIR/tools/spec.sh"
+#shellcheck source=../tools/compiler.sh
+source "$SCRIPT_DIR/tools/compiler.sh"
+#shellcheck source=../tools/build.sh
+source "$SCRIPT_DIR/tools/build.sh"
 
 # 初始化：基础环境检测
 # 检查结果逐条记录，最后按分组输出报表

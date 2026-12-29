@@ -34,8 +34,6 @@
 //   - 注入受保护或反作弊进程通常会在 CreateRemoteThread 处失败，需要更高权限
 //   - 多个 DLL 按命令行顺序依次注入，DLL 之间的依赖靠顺序保证
 //   - DLL 的依赖库仍需自己能找到，放在 DLL 同目录不一定符合 Windows 的搜索规则
-//
-// 构建与缓存由 lib/utils/toolspec 负责，游戏模块需要时按 toolspec.sh 编译
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

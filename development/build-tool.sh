@@ -40,8 +40,8 @@ die() {
 
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }
 
-#shellcheck source=../lib/utils/toolspec.sh
-source "$ROOT/lib/utils/toolspec.sh"
+#shellcheck source=../lib/tools/spec.sh
+source "$ROOT/lib/tools/spec.sh" || exit 1
 #shellcheck source=../lib/utils/path.sh
 source "$ROOT/lib/utils/path.sh"
 #shellcheck source=../lib/utils/array.sh

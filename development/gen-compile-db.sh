@@ -55,8 +55,8 @@ output() {
     jq -s '.' "$TEMP" > "$OUTPUT"
 }
 
-#shellcheck source=../lib/utils/toolspec.sh
-source "$ROOT/lib/utils/toolspec.sh"
+#shellcheck source=../lib/tools/spec.sh
+source "$ROOT/lib/tools/spec.sh" || exit 1
 #shellcheck source=../lib/utils/path.sh
 source "$ROOT/lib/utils/path.sh"
 

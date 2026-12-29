@@ -1,7 +1,7 @@
 #!/hint/bash
-# shellcheck disable=SC2034 # 由 lib/utils/toolspec.sh 读取
+# shellcheck disable=SC2034 # 构建系统读取声明
 
-# gryph-surrogate: Windows 替身父进程 (见 lib/games/endfield.sh), 使用 mingw 交叉编译
+# 终末地的 Windows 替身父进程
 
 TOOLSPEC_TOOLCHAIN=mingw
 TOOLSPEC_PREBUILT=true

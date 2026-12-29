@@ -6,6 +6,7 @@
 | --- | --- |
 | `core/`、`utils/` | 基础机制与工具，不加载 feature 或游戏实现 |
 | `config/`、`environment.sh` | 配置声明、读取和环境绑定，不发现功能模块 |
+| `tools/` | `spec.sh` 解析工具声明，`compiler.sh` 探测编译器，`build.sh` 提供运行时构建和缓存入口 |
 | `launch/` | 启动计划、命令和游戏文件系统，不依赖具体游戏或外部产品 |
 | `shared/` | 可选的共享运行能力，统一管理资源与生命周期，如 xwin-watch |
 | `integrations/` | 外部产品的数据格式、API 和协议适配，如 HoYoPlay，不接管启动流程 |
@@ -161,7 +162,7 @@ Game Handler 负责 wine 侧的组装，接受一个 nameref 参数，自行获�
 在仓库根目录可独立计算源码哈希，无需安装编译器。后端按构建顺序显式传入，无后端的工具省略后端参数。
 
 ```bash
-source lib/utils/toolspec.sh
+source lib/tools/spec.sh
 cc=() flags=()
 toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && toolspec_source_hash
 ```

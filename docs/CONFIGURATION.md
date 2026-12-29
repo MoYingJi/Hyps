@@ -140,9 +140,9 @@ local pid="$!"
 
 | 工具链配置 | 覆盖来源，从高到低 | 默认值 |
 | --- | --- | --- |
-| `compile.CC` | `HYPS_CC` > 工具级 CC > `CC` | `(gcc)` |
+| `compile.CC` | `HYPS_CC` > 工具级 CC > `CC` | `auto` |
 | `compile.CFLAGS` | `HYPS_CFLAGS` > 工具级 CFLAGS > `CFLAGS` | `(-O2 -Wall -Wextra)` |
-| `compile.mingw.CC` | `HYPS_MINGW_CC` > 工具级 CC | `(x86_64-w64-mingw32-gcc)` |
+| `compile.mingw.CC` | `HYPS_MINGW_CC` > 工具级 CC | `auto` |
 | `compile.mingw.CFLAGS` | `HYPS_MINGW_CFLAGS` > 工具级 CFLAGS | `(-O2 -Wall -Wextra)` |
 
 ```ini
@@ -155,11 +155,13 @@ CFLAGS = ()  # 清空用户参数，仍使用 MinGW 工具链
 []
 ```
 
+`CC = auto` 在需要编译时依次尝试宿主的 `gcc`、`clang`、`cc` 或 MinGW 的 `x86_64-w64-mingw32-gcc`、`x86_64-w64-mingw32-clang`。选用首个能编译并链接测试程序的候选。显式指定编译器或实际源码编译失败时不切换。
+
 配置和环境变量都支持 `args` 语法，环境变量中的模板按字面传递。编译器可带参数，如 `compile.CC = (ccache gcc)`。格式错误或编译器为空时报错。
 
 `compile.CFLAGS = ()` 清空默认参数，保留 `toolspec.sh` 的 `TOOLSPEC_CFLAGS`。后者仅放必要参数，如共享库的 `-fPIC -shared`。`TOOLSPEC_C_STANDARD` 默认沿用 `./hyps init --check` 显示的标准。
 
-工具级参数整体替换继承的参数。执行和缓存指纹使用相同的生效命令。`development/build-tool.sh` 只读构建环境变量，`development/gen-compile-db.sh` 使用固定的 GCC 或 MinGW 和 `-Wall -Wextra`，两者均不读取用户配置。
+工具级参数整体替换继承的参数。缓存指纹保留 `auto` 或显式命令，命中时不探测编译器。`development/build-tool.sh` 只读构建环境变量，`development/gen-compile-db.sh` 使用固定的 GCC 或 MinGW 和 `-Wall -Wextra`，两者均不读取用户配置。
 
 ## DXVK 与 NVAPI
 

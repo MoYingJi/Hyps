@@ -178,31 +178,29 @@ init_check_system() {
 }
 
 _init_check_compiler() {
-    local name="$1" chain="$2" tool="${3:-}" detail executable path
+    local name="$1" chain="$2" tool="${3:-}" detail path
     local standard_flag="-std=$HYPS_DEFAULT_C_STANDARD"
     local -a compiler=()
 
     if detail="$(
         if [[ -n "$tool" ]]; then
-            toolspec_load "$PROJECT_ROOT/tools/$tool" || exit 1
+            toolspec_runtime_resolve "$PROJECT_ROOT/tools/$tool" || exit 1
             chain="$TOOLSPEC_TOOLCHAIN"
             standard_flag="-std=$TOOLSPEC_C_STANDARD"
+        else
+            build_read_args "" "$chain" CC TOOLSPEC_RESULT_CC || exit 1
+            build_read_args "" "$chain" CFLAGS TOOLSPEC_RESULT_CFLAGS || exit 1
+            TOOLSPEC_RESULT_CFLAGS+=("$standard_flag")
+            # shellcheck disable=SC2034 # 探测默认工具链时不带具体工具的头文件
+            TOOLSPEC_REQUIRED_HEADERS=()
         fi
-        build_read_args "$tool" "$chain" CC compiler || exit 1
-        executable="${compiler[0]:-}"
-        if ! path="$(type -P -- "$executable" 2>/dev/null)"; then
-            printf '未找到 %s\n' "${executable:-可执行的编译器}"
+        if ! toolspec_select_cc "$chain" TOOLSPEC_RESULT_CC compiler TOOLSPEC_REQUIRED_HEADERS "${TOOLSPEC_RESULT_CFLAGS[@]}" 2>/dev/null; then
+            printf '%s 无法使用 %s 编译并链接，请检查编译参数和开发依赖\n' "${TOOLSPEC_RESULT_CC[*]:-空命令}" "$standard_flag"
             exit 1
         fi
-        if (( ${#compiler[@]} > 1 )); then
-            path="$(quote_args "$path" "${compiler[@]:1}")"
-            path="${path% }"
-        fi
-        if ! toolspec_probe_c compiler '' "$standard_flag" >/dev/null 2>&1; then
-            printf '%s 无法使用 %s 编译\n' "$path" "$standard_flag"
-            exit 1
-        fi
-        printf '%s（支持 %s）\n' "$path" "$standard_flag"
+        path="$(type -P -- "${compiler[0]}")" || exit 1
+        path="$(quote_args "$path" "${compiler[@]:1}")"
+        printf '%s（支持 %s）\n' "${path% }" "$standard_flag"
     )"; then
         init_check_add commands ok "$name" "$detail"
     else
@@ -238,10 +236,10 @@ init_check_commands() {
     local -a overrides=()
     config_keys overrides explicit compile.tool
     for key in "${overrides[@]}"; do
-        [[ "$key" == *.CC ]] || continue
         config_is_declared "$key" || continue
         tool="${key#compile.tool.}"
-        tool="${tool%.CC}"
+        tool="${tool%.*}"
+        if [[ "$key" == *.CFLAGS ]] && config_is_explicit "compile.tool.$tool.CC"; then continue; fi
         _init_check_compiler "$tool C 编译器" "" "$tool"
     done
     init_check_cmd_group commands warn "getcap/setcap" "fpsunlock 需要 cap_sys_ptrace" 0 getcap setcap

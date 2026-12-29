@@ -61,7 +61,7 @@ Hyps 需要 x86_64 Linux 和 Bash 4.4 或更新版本。进入项目目录后，
 编译器需要支持 `./hyps init --check` 中显示的 C 标准。
 
 - **宿主 C 工具**需要宿主 C 编译器。编译 Vulkan 显卡伪装层还需要 Vulkan 开发头文件（`vulkan-headers`）。
-- **终末地替身和 DLL 注入器**需要 MinGW-w64 交叉编译器，默认使用 `x86_64-w64-mingw32-gcc`。
+- **终末地替身和 DLL 注入器**需要 MinGW-w64 交叉编译器，选择顺序见[构建设置](CONFIGURATION.md#构建设置)。
 - **原神 D3D12 的 `unitypy` 实现**需要 `uv` 或已安装 UnityPy 的系统 Python。
 
 ## Runner

@@ -10,7 +10,7 @@ __TOOLS_SPEC_SH_LOADED=1
 
 HYPS_DEFAULT_C_STANDARD=gnu23
 # 公共构建规则变化且无法从工具输入看出时递增
-HYPS_TOOLSPEC_BUILD_REVISION=1
+HYPS_TOOLSPEC_BUILD_REVISION=2
 
 # toolspec_load <工具目录>
 # 清空上一次的 TOOLSPEC_* 后读取 <工具目录>/toolspec.sh
@@ -28,10 +28,6 @@ toolspec_load() {
     # shellcheck disable=SC2034 # 预构建由工具显式启用
     TOOLSPEC_PREBUILT=false
     TOOLSPEC_LICENSES=()
-    # shellcheck disable=SC2034 # Linux 预构建必须声明 glibc 基线
-    TOOLSPEC_PREBUILT_GLIBC=
-    # shellcheck disable=SC2034 # 除 libc.so.6 外允许动态链接的系统库
-    TOOLSPEC_PREBUILT_LIBS=()
     TOOLSPEC_C_STANDARD="$HYPS_DEFAULT_C_STANDARD"
     TOOLSPEC_CFLAGS=()
     TOOLSPEC_INCLUDES=()
@@ -195,29 +191,22 @@ toolspec_source_hash() (
 
 # toolspec_resolve 后由发布端和下载端共用，正式安装时使用 TOOLSPEC_OUTPUT
 toolspec_prebuilt_names() {
-    local target suffix backend hash
+    local target backend hash
     [[ "$TOOLSPEC_PREBUILT" == true && "$TOOLSPEC_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
     case "$TOOLSPEC_TOOLCHAIN" in
-        mingw) target=windows-x86_64; suffix=exe ;;
-        host)
-            [[ "$TOOLSPEC_PREBUILT_GLIBC" =~ ^[0-9]+\.[0-9]+$ ]] || {
-                echo "[$TOOLSPEC_NAME] Linux 预构建需要声明 TOOLSPEC_PREBUILT_GLIBC" >&2
-                return 1
-            }
-            target="linux-x86_64-glibc$TOOLSPEC_PREBUILT_GLIBC"
-            suffix=bin
-            [[ " ${TOOLSPEC_CFLAGS[*]} " == *" -shared "* ]] && suffix=so
+        mingw) target=windows-x86_64 ;;
+        *)
+            echo "[$TOOLSPEC_NAME] 暂不支持工具链 '$TOOLSPEC_TOOLCHAIN' 的预构建分发" >&2
+            return 1
             ;;
-        *) return 1 ;;
     esac
     for backend in "${TOOLSPEC_RESULT_BACKENDS[@]}"; do
         [[ "$backend" =~ ^[a-z0-9_]+$ ]] || return 1
         target+="-$backend"
     done
     hash="$(toolspec_source_hash)" || return 1
-    TOOLSPEC_RESULT_BINARY="$TOOLSPEC_NAME-$target-$hash.$suffix"
-    # shellcheck disable=SC2034 # 发布端和下载端使用相同包名
-    TOOLSPEC_RESULT_ARCHIVE="${TOOLSPEC_RESULT_BINARY%.*}.tar.gz"
+    # shellcheck disable=SC2034
+    TOOLSPEC_RESULT_ARCHIVE="$TOOLSPEC_NAME-$target-$hash.tar.gz"
 }
 
 # 本地构建指纹在源码哈希之上保留实际编译参数和本机路径

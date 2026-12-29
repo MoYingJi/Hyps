@@ -11,7 +11,6 @@ TOOLSPEC_LICENSES=(
     tools/xwin-watch/protocols/plasma-window-management.xml
     tools/xwin-watch/protocols/wlr-foreign-toplevel-management-unstable-v1.xml
 )
-TOOLSPEC_PREBUILT_LIBS=(libX11.so.6 libwayland-client.so.0)
 
 TOOLSPEC_SOURCES=(xwin-watch.c watch.c)
 TOOLSPEC_INCLUDES=(.)

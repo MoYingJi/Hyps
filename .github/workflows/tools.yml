@@ -20,6 +20,7 @@ jobs:
         container: archlinux:base-devel
         outputs:
             artifact: ${{ steps.upload.outputs.artifact-id }}
+            empty: ${{ steps.prebuilt.outputs.empty }}
         steps:
             -   name: 安装工具链和开发依赖
                 run: |
@@ -86,7 +87,7 @@ jobs:
                     } | tee -a "$GITHUB_STEP_SUMMARY"
                     [[ $GCC == success && $CLANG == success && $DATABASE == success && $WAYLAND == success ]]
 
-            -   name: 按 ToolSpec 预构建并收集许可证
+            -   name: 按 ToolSpec 预构建并打包
                 id: prebuilt
                 if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
                 env:
@@ -96,22 +97,29 @@ jobs:
                     HYPS_MINGW_CFLAGS: -O2 -Wall -Wextra
                 run: |
                     development/build-tool.sh --prebuilt dist
-                    if compgen -G 'dist/*' > /dev/null; then
+                    shopt -s nullglob
+                    for package in dist/*/; do
+                        echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz" > "${package}SOURCE.txt"
+                        (cd "$package" && tar -czf "../${PWD##*/}.tar.gz" -- *)
+                    done
+                    if compgen -G 'dist/*.tar.gz' > /dev/null; then
                         echo 'enabled=true' >> "$GITHUB_OUTPUT"
+                    else
+                        echo 'empty=true' >> "$GITHUB_OUTPUT"
                     fi
             -   id: upload
                 if: steps.prebuilt.outputs.enabled == 'true'
                 uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
                 with:
                     name: prebuilt-${{ github.run_attempt }}
-                    path: dist/
+                    path: dist/*.tar.gz
                     if-no-files-found: error
                     retention-days: 3
 
     publish:
         name: 签名并发布缺失的工具
         needs: check
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.outputs.artifact != ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (needs.check.outputs.artifact != '' || needs.check.outputs.empty == 'true')
         runs-on: ubuntu-24.04
         concurrency:
             group: prebuilt-tools
@@ -125,11 +133,16 @@ jobs:
         # 不检出或执行仓库脚本，签名任务只处理只读构建任务交付的文件
         steps:
             -   uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                if: needs.check.outputs.artifact != ''
                 with:
                     artifact-ids: ${{ needs.check.outputs.artifact }}
                     merge-multiple: true
                     path: dist
+            -   name: 初始化空清单
+                if: needs.check.outputs.empty == 'true'
+                run: mkdir dist && touch dist/current dist/rows.md
             -   name: 查找待发布版本
+                if: needs.check.outputs.artifact != ''
                 id: prepare
                 env:
                     GH_TOKEN: ${{ github.token }}
@@ -144,16 +157,19 @@ jobs:
                     fi
                     : > SHA256SUMS
                     : > current
+                    : > rows.md
                     shopt -s nullglob
-                    for file in *.exe *.bin *.so; do
-                        [[ $file =~ ^[a-z0-9][a-z0-9-]*-(windows-x86_64|linux-x86_64-glibc[0-9]+\.[0-9]+)(-[a-z0-9_]+)*-[0-9a-f]{64}\.(exe|bin|so)$ ]]
-                        [[ -s $file && ! -L $file && -d ${file%.*}/licenses ]]
-                        archive="${file%.*}.tar.gz"
+                    for archive in *.tar.gz; do
+                        [[ $archive =~ ^([a-z0-9][a-z0-9-]*)-(windows-x86_64(-[a-z0-9_]+)*)-([0-9a-f]{64})\.tar\.gz$ ]]
+                        [[ -s $archive && ! -L $archive ]]
                         echo "$archive" >> current
+                        printf '| `%s` | `%s` | `%.12s` | [下载](%s/%s/releases/download/prebuilt-tools/%s) |\n' \
+                            "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" \
+                            "$GITHUB_SERVER_URL" "$GH_REPO" "$archive" >> rows.md
                         if grep -Fxq "$archive" existing; then
-                            echo "已发布 $file" | tee -a "$GITHUB_STEP_SUMMARY"
+                            echo "已发布 $archive" | tee -a "$GITHUB_STEP_SUMMARY"
                         else
-                            sha256sum -- "$file" >> SHA256SUMS
+                            sha256sum -- "$archive" >> SHA256SUMS
                         fi
                     done
                     test -s current
@@ -171,38 +187,32 @@ jobs:
                     GH_TOKEN: ${{ github.token }}
                     BUNDLE: ${{ steps.attest.outputs.bundle-path }}
                 run: |
-                    cp "$BUNDLE" attestation.json
                     sha256sum --check SHA256SUMS
                     while read -r hash file; do
-                        gh attestation verify "$file" -R "$GH_REPO" --bundle attestation.json \
+                        gh attestation verify "$file" -R "$GH_REPO" --bundle "$BUNDLE" \
                             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
                             --signer-workflow "$GH_REPO/.github/workflows/tools.yml" \
                             --deny-self-hosted-runners --format json |
                             jq -e --arg file "$file" --arg hash "$hash" \
                                 'any(.[].verificationResult.statement.subject[]; .name == $file and .digest.sha256 == $hash)'
                     done < SHA256SUMS
-            -   name: 每个版本独立打包，不覆盖已有附件
+            -   name: 发布已签署的归档
                 if: steps.prepare.outputs.pending == 'true'
                 working-directory: dist
                 env:
                     GH_TOKEN: ${{ github.token }}
                     CREATE_RELEASE: ${{ steps.prepare.outputs.create }}
                 run: |
-                    echo "$GITHUB_SERVER_URL/$GH_REPO/archive/$GITHUB_SHA.tar.gz" > SOURCE.txt
                     if [[ $CREATE_RELEASE == true ]]; then
                         gh release create prebuilt-tools --target "$GITHUB_SHA" --prerelease --latest=false \
-                            --title 'Prebuilt tools' --notes '按工具和源码 SHA256 追加。每个包内含 GitHub 构建证明、许可证和对应的源码链接。'
+                            --title 'Prebuilt tools'
                     fi
-                    while read -r _ file; do
-                        archive="${file%.*}.tar.gz"
-                        # Actions 中转文件会丢失可执行位
-                        if [[ $file == *.bin ]]; then chmod 755 "$file"; fi
-                        tar -czf "$archive" "$file" attestation.json SOURCE.txt -C "${file%.*}" licenses
+                    while read -r _ archive; do
                         gh release upload prebuilt-tools "$archive"
                         echo "已发布 $archive" | tee -a "$GITHUB_STEP_SUMMARY"
                     done < SHA256SUMS
 
-            -   name: 按工具、平台和变体清理历史附件
+            -   name: 更新当前版本表并按工具、平台和变体清理历史附件
                 working-directory: dist
                 env:
                     GH_TOKEN: ${{ github.token }}
@@ -211,8 +221,40 @@ jobs:
                     head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
                     if [[ $head != "$GITHUB_SHA" ]]; then exit 0; fi
 
+                    if [[ ! -s current ]]; then
+                        # 尚无预发布时不为空表创建 Release
+                        gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+                            --jq '.[] | select(.tag_name == "prebuilt-tools") | .id' > ids
+                        [[ -s ids ]] || exit 0
+                    fi
+                    gh release view prebuilt-tools --json databaseId,body > release.json
+                    id=$(jq -er .databaseId release.json)
+                    {
+                        echo '| 工具 | 目标平台及变体 | main 源码哈希 | 下载 |'
+                        echo '| --- | --- | --- | --- |'
+                        cat rows.md
+                    } > table.md
+                    # 首次追加表格，此后仅替换标记之间的内容
+                    jq --rawfile table table.md '
+                        "<!-- HYPS_TOOLS_BEGIN -->" as $begin |
+                        "<!-- HYPS_TOOLS_END -->" as $end |
+                        ($begin + "\n\n" + $table + "\n" + $end) as $block |
+                        (.body // "") as $old |
+                        ($old | split($begin)) as $parts |
+                        if ($old | contains($begin) or contains($end) | not) then
+                            $old + (if $old == "" then "" else "\n\n" end) + $block
+                        elif ($parts | length) == 2 and ($parts[0] | contains($end) | not)
+                            and ($parts[1] | split($end) | length) == 2 then
+                            $parts[0] + $block + ($parts[1] | split($end)[1])
+                        else error("Release 表格标记不完整或重复") end |
+                        select(. != $old) | {body: .}
+                    ' release.json > update.json
+                    if [[ -s update.json ]]; then
+                        gh api --method PATCH "repos/$GH_REPO/releases/$id" --input update.json --silent
+                    fi
+                    [[ -s current ]] || exit 0
+
                     # 先收齐所有分页，避免边删边翻页漏掉附件
-                    id=$(gh release view prebuilt-tools --json databaseId --jq .databaseId)
                     gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" |
                         jq -sr --rawfile current current '
                             def group_key: sub("-[0-9a-f]{64}\\.tar\\.gz$"; "");

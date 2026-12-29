@@ -171,14 +171,18 @@ toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && tools
 
 [`Tools`](../.github/workflows/tools.yml) 在同一个任务中依次运行 GCC 和 Clang 的 `development/build-tool.sh --all`、编译数据库检查、Wayland 协议重新生成和目录比较。单项失败会继续检查，最后汇总结果。PR 只运行检查。检查使用 Arch Linux 的当前工具链，升级 `wayland-scanner` 也可能产生需要审核的差异。
 
-在 `main` 上推送或手动运行时，检查全部通过后，CI 用 GCC 或 MinGW GCC 和 `-O2 -Wall -Wextra` 运行 `development/build-tool.sh --prebuilt dist`。`dist` 必须是新目录。只有独立的发布任务有仓库写权限，它通过 [GitHub 构建证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) 签署并验证二进制文件名和 SHA256，无需配置签名私钥。
+在 `main` 上推送或手动运行时，检查全部通过后，CI 用 MinGW GCC 和 `-O2 -Wall -Wextra` 运行 `development/build-tool.sh --prebuilt dist`。`dist` 必须是新目录。只有独立的发布任务有仓库写权限，它通过 [GitHub 构建证明](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) 签署并验证归档名和归档 SHA256，无需配置签名私钥。
 
 每个工具在 `toolspec.sh` 中声明分发设置。
 
-- `TOOLSPEC_PREBUILT=true` 启用预构建，默认关闭。目前只启用了 `dll-injector` 和 `gryph-surrogate`。
+- `TOOLSPEC_PREBUILT=true` 启用预构建，默认关闭。仅支持 MinGW 的 `windows-x86_64` 产物，目前启用了 `dll-injector` 和 `gryph-surrogate`。
 - `TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)` 列出相对仓库根目录的许可证和版权声明文件。启用预构建后至少声明一个文件，文件内容参与源码哈希，打包时按原文件名复制到 `licenses/`。
-- Linux 动态链接产物还需声明 `TOOLSPEC_PREBUILT_GLIBC`，例如 `2.38`，以及 `TOOLSPEC_PREBUILT_LIBS` 中除 `libc.so.6` 外允许直接依赖的库名。构建时用 `readelf` 检查 glibc 符号版本上限和直接依赖。声明基线不会改变编译环境，支持旧系统需要用相应的 sysroot 构建并在目标环境测试。当前只打包全部声明后端均可用的组合。
+- 打包时必须满足所有声明的后端依赖。
 
-在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`，从 `TOOLSPEC_RESULT_ARCHIVE` 和 `TOOLSPEC_RESULT_BINARY` 取得下载包名和包内文件名。两者由工具目录名、目标平台、所选后端和源码哈希确定。包内保留用于签名的完整文件名，正式安装时使用 `TOOLSPEC_OUTPUT`，进程别名由调用方单独管理。
+在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`。每个版本只发布一个 `<工具名>-<目标平台>[-<后端>…]-<源码哈希>.tar.gz`，根目录包含 `TOOLSPEC_OUTPUT` 指定的产物、源码链接 `SOURCE.txt` 和 `licenses/`。构建证明由 GitHub 托管，验证时需同时匹配本地推导的归档名和实际摘要。
 
-`prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已有附件不覆盖。标签指向首次创建的位置，每个包内有对应的 `SOURCE.txt` 和 `attestation.json`。发布结束时仅当前 `main` 对应的任务清理本次涉及的工具、平台和变体。每组保留近 60 天内上传的版本、最新 5 个版本和当前版本的并集，只删除 GitHub Actions 上传且符合命名规则的旧附件。
+在解析后调用 `toolspec_install_prebuilt <输出路径> [digest|attestation]`，默认对照官方 Release 摘要校验归档，也可用 gh 在线验证构建证明。验证成功后原子替换产物，不读写缓存。
+
+`prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已发布的同名附件不覆盖。仅当前 `main` 的发布任务清理本次涉及的工具、平台和变体，保留近 60 天、最新 5 版及当前版本，只删除 GitHub Actions 上传的旧附件。
+
+发布任务按当前 `main` 的完整清单更新 Release 下载表，包含复用的附件。首次在说明末尾追加，之后只替换 `<!-- HYPS_TOOLS_BEGIN -->` 和 `<!-- HYPS_TOOLS_END -->` 之间的内容。手写说明放在标记外。

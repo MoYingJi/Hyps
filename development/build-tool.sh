@@ -11,7 +11,7 @@
 #   输出文件      省略时检查编译和链接，支持时启用 -fanalyzer，不保留产物；给出时编译到该路径
 #   额外编译参数  追加在 ToolSpec 的参数之后
 #   --all         依次检查 tools/ 下所有带 toolspec.sh 的工具
-#   --prebuilt    为启用分发的工具准备二进制和许可证
+#   --prebuilt    按归档名称分目录存放正式产物和许可证
 #
 # 编译器与参数的取法和 gen-compile-db.sh 一致: 只读环境变量，不读取 Hyps 配置
 #   compile.CC 与 compile.CFLAGS              HYPS_CC > CC, HYPS_CFLAGS > CFLAGS
@@ -124,25 +124,10 @@ check_distribution() {
         *) echo "[$TOOLSPEC_NAME] TOOLSPEC_PREBUILT 必须为 true 或 false" >&2; return 1 ;;
     esac
     (( ${#TOOLSPEC_LICENSES[@]} )) || { echo "[$TOOLSPEC_NAME] 未声明许可证" >&2; return 1; }
+    case "$TOOLSPEC_OUTPUT" in
+        licenses|SOURCE.txt) echo "[$TOOLSPEC_NAME] 产物名称与归档内容冲突" >&2; return 1 ;;
+    esac
     toolspec_prebuilt_names
-}
-
-# 检查直接依赖和 glibc 符号版本，避免滚动更新悄悄提高运行库要求
-check_elf() {
-    local LC_ALL=C file="$1" dynamic versions lib version
-    export LC_ALL
-    dynamic="$(readelf -Wd "$file")" || return 1
-    versions="$(readelf -WV "$file")" || return 1
-    while read -r lib; do
-        [[ "$lib" == libc.so.6 || " ${TOOLSPEC_PREBUILT_LIBS[*]} " == *" $lib "* ]] ||
-            { echo "[$TOOLSPEC_NAME] 未声明的动态库: $lib" >&2; return 1; }
-    done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dynamic")
-    version="$(sed -n 's/.*Name: GLIBC_\([^ ]*\).*/\1/p' <<< "$versions" | sort -V | tail -1)"
-    if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] ||
-        ! printf '%s\n' "$version" "$TOOLSPEC_PREBUILT_GLIBC" | sort -VC; then
-        echo "[$TOOLSPEC_NAME] GLIBC_${version:-未知} 不符合基线 $TOOLSPEC_PREBUILT_GLIBC" >&2
-        return 1
-    fi
 }
 
 compile_resolved() {
@@ -194,18 +179,17 @@ if [[ "$1" == --prebuilt ]]; then
         [[ "$TOOLSPEC_PREBUILT" == true ]] || continue
         # 不允许依赖缺失导致发布的后端组合发生变化
         (( ${#BACKENDS[@]} == ${#TOOLSPEC_BACKENDS[@]} )) || die "工具 $TOOLSPEC_NAME 缺少后端依赖"
-        output="$2/$TOOLSPEC_RESULT_BINARY"
+        package="$2/${TOOLSPEC_RESULT_ARCHIVE%.tar.gz}"
+        mkdir -- "$package" || exit 1
+        output="$package/$TOOLSPEC_OUTPUT"
         compile_resolved "$output" || exit 1
-        if [[ "$TOOLSPEC_TOOLCHAIN" == host ]]; then
-            check_elf "$output" || exit 1
-        fi
-        licenses="$2/${TOOLSPEC_RESULT_ARCHIVE%.tar.gz}/licenses"
+        licenses="$package/licenses"
         mkdir -p -- "$licenses" || exit 1
         for file in "${TOOLSPEC_LICENSES[@]}"; do
             [[ ! -e "$licenses/${file##*/}" ]] || die "重名的许可证: $file"
             cp -- "$ROOT/$file" "$licenses/" || exit 1
         done
-        echo "预构建 $TOOLSPEC_RESULT_BINARY"
+        echo "预构建 $output"
     done
     exit 0
 fi

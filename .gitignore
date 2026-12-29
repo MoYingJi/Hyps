@@ -1,6 +1,7 @@
 .idea/
 .vscode/
 .cache/
+dist/
 compile_commands.json
 
 /config/*

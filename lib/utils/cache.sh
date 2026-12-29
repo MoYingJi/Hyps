@@ -3,6 +3,8 @@
 [[ -n "${__UTILS_CACHE_SH_LOADED:-}" ]] && return 0
 __UTILS_CACHE_SH_LOADED=1
 
+#shellcheck source=../core/log.sh
+source "$SCRIPT_DIR/core/log.sh"
 #shellcheck source=string.sh
 source "$SCRIPT_DIR/utils/string.sh"
 #shellcheck source=path.sh
@@ -29,6 +31,45 @@ cache_binary_hash() {
     printf '%s\n' "${digest%% *}"
 }
 
+# cache_matches <名称> <产物路径> <构建哈希> <允许的来源...>
+# 调用方另行检查产物类型、权限等要求。旧版两列记录均来自本地构建
+cache_matches() {
+    local name="$1" output_file="$2" build_hash="$3"
+    shift 3
+    local record="$CACHE_DIR/checksums/$name.sha256sum"
+    local cached_build cached_binary origin binary_hash allowed
+    if [[ ! -f "$record" ]] || ! read -r cached_build cached_binary origin < "$record"; then
+        log_debug utils "[$name] 无法读取缓存校验和"
+        return 1
+    fi
+    if [[ "$build_hash" != "$cached_build" ]]; then
+        log_debug utils "[$name] 构建输入已变化"
+        return 1
+    fi
+    origin="${origin:-local}"
+    for allowed in "$@"; do
+        [[ "$origin" == "$allowed" ]] || continue
+        if ! binary_hash="$(cache_binary_hash "$output_file")" || [[ "$binary_hash" != "$cached_binary" ]]; then
+            log_debug utils "[$name] 产物校验失败"
+            return 1
+        fi
+        log_debug utils "[$name] 构建输入和产物校验通过 ($origin)"
+        return 0
+    done
+    log_debug utils "[$name] 缓存来源不符合要求 ($origin)"
+    return 1
+}
+
+# cache_record <名称> <构建哈希> <产物哈希> <来源>
+# 整行替换，避免写入中断留下可被当成旧版记录的前两列
+cache_record() (
+    local record="$CACHE_DIR/checksums/$1.sha256sum" tmp
+    mkdir_parent "$record" || return 1
+    tmp="$(mktemp -- "$record.XXXXXXXX")" || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s %s %s\n' "$2" "$3" "$4" > "$tmp" && mv -fT -- "$tmp" "$record"
+)
+
 check_cache_and_compile() {
     local name="$1"
     local output_file="$2"
@@ -37,10 +78,7 @@ check_cache_and_compile() {
     local compile_fn="$5"
     local log_level="${6:-INFO}"
 
-    local sha256sum_dir="$CACHE_DIR/checksums"
-    mkdir_if_missing "$sha256sum_dir" || die 1 utils "[$name] 无法创建校验和目录"
-    local sha256sum_file="$sha256sum_dir/${name}.sha256sum"
-    local build_hash binary_hash cached_build cached_binary
+    local build_hash binary_hash
     build_hash="$(cache_build_hash "$fingerprint_fn" "$output_file")" || die 1 utils "[$name] 计算构建哈希失败"
 
     if isy "$HYPS_FORCE_RECOMPILE"; then
@@ -49,14 +87,7 @@ check_cache_and_compile() {
         log_debug utils "[$name] 输出文件不存在"
     elif ! "$verify_output_fn" "$output_file"; then
         log_debug utils "[$name] 输出文件验证失败"
-    elif [[ ! -f "$sha256sum_file" ]] || ! read -r cached_build cached_binary < "$sha256sum_file"; then
-        log_debug utils "[$name] 无法读取缓存校验和"
-    elif [[ "$build_hash" != "$cached_build" ]]; then
-        log_debug utils "[$name] 构建输入已变化"
-    elif ! binary_hash="$(cache_binary_hash "$output_file")" || [[ "$binary_hash" != "$cached_binary" ]]; then
-        log_debug utils "[$name] 产物校验失败"
-    else
-        log_debug utils "[$name] 构建输入和产物校验通过"
+    elif cache_matches "$name" "$output_file" "$build_hash" local; then
         return 0
     fi
 
@@ -66,5 +97,5 @@ check_cache_and_compile() {
     "$verify_output_fn" "$output_file" || die 1 utils "[$name] 编译后验证失败"
 
     binary_hash="$(cache_binary_hash "$output_file")" || die 1 utils "[$name] 计算产物哈希失败"
-    printf '%s %s\n' "$build_hash" "$binary_hash" > "$sha256sum_file" || die 1 utils "[$name] 无法写入缓存校验和"
+    cache_record "$name" "$build_hash" "$binary_hash" local || die 1 utils "[$name] 无法写入缓存校验和"
 }

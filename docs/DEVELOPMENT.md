@@ -156,8 +156,8 @@ Game Handler 负责 wine 侧的组装，接受一个 nameref 参数，自行获�
 工具缓存使用三种 SHA256。
 
 - **源码哈希**（`toolspec_source_hash`）覆盖 `toolspec.sh`、所选后端、工具链类型、C 标准，以及解析出的源码和依赖的相对路径与内容。公共构建规则变化且上述输入未变时，递增 `HYPS_TOOLSPEC_BUILD_REVISION`。
-- **构建哈希**（`cache_build_hash`）由本地构建指纹计算。ToolSpec 工具的指纹包含源码哈希、编译器配置和参数。
-- **产物哈希**（`cache_binary_hash`）只计算输出文件内容。`checksums/<名称>.sha256sum` 依次记录构建哈希和产物哈希，两者都匹配才复用缓存。
+- **构建哈希**（`cache_build_hash`）由本地构建指纹计算。本地编译使用源码哈希、编译器配置和参数，预构建使用包含源码哈希的归档名。
+- **产物哈希**（`cache_binary_hash`）只计算输出文件内容。`checksums/<名称>.sha256sum` 依次记录构建哈希、产物哈希和来源（`local`、`prebuilt-attestation`、`prebuilt-digest` 或 `prebuilt-unverified`）。旧两列记录视为 `local`。
 
 在仓库根目录可独立计算源码哈希，无需安装编译器。后端按构建顺序显式传入，无后端的工具省略后端参数。
 
@@ -181,7 +181,7 @@ toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && tools
 
 在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`。每个版本只发布一个 `<工具名>-<目标平台>[-<后端>…]-<源码哈希>.tar.gz`，根目录包含 `TOOLSPEC_OUTPUT` 指定的产物、源码链接 `SOURCE.txt` 和 `licenses/`。构建证明由 GitHub 托管，验证时需同时匹配本地推导的归档名和实际摘要。
 
-在解析后调用 `toolspec_install_prebuilt <输出路径> [digest|attestation]`，默认对照官方 Release 摘要校验归档，也可用 gh 在线验证构建证明。验证成功后原子替换产物，不读写缓存。
+用 `toolspec_install_prebuilt` 直接安装，`toolspec_ensure_prebuilt` 按验证等级复用缓存，`toolspec_import_prebuilt` 导入本地包。默认对照官方 Release 摘要校验归档，也可用 gh 在线验证构建证明。显式选择 `none` 会跳过验证，未验证的缓存仅在此模式下复用。
 
 `prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已发布的同名附件不覆盖。仅当前 `main` 的发布任务清理本次涉及的工具、平台和变体，保留近 60 天、最新 5 版及当前版本，只删除 GitHub Actions 上传的旧附件。
 

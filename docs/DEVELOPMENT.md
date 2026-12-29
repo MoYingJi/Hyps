@@ -146,12 +146,16 @@ Game Handler 负责 wine 侧的组装，接受一个 nameref 参数，自行获�
 
 ## 工具开发
 
+每个工具在 `tools/<工具名>/toolspec.sh` 中只声明 `TOOLSPEC_*` 数据。正式文件名 `TOOLSPEC_OUTPUT` 默认取工具目录名，必须在所有工具中唯一，不能含路径或占用别名目录 `app`。运行时调用 `tool_ensure xwin-watch bin x11 wayland`，成功后变量 `bin` 保存 `$CACHE_DIR/bin/` 下的完整路径。最后两个参数是本次启用的后端，无后端的工具可省略。
+
+缓存命中后仍需检查工具的宿主集成。KWin 桌面条目和 Vulkan 清单由调用方通过 `host_integration_ensure` 按需更新，文件内容变化时才替换并执行刷新函数。fpsunlock 的所有者和能力检查保留在原神专用流程中。
+
 `development/gen-compile-db.sh` 为 clangd 生成编译数据库；`gryph-surrogate` 与 `dll-injector` 需要 mingw-w64 交叉编译。修改 xwin-watch 的 `protocols/` XML 后运行 `development/gen-wayland-protocols.sh`，生成的 `generated/` 文件也需要提交。
 
 工具缓存使用三种 SHA256。
 
 - **源码哈希**（`toolspec_source_hash`）覆盖 `toolspec.sh`、所选后端、工具链类型、C 标准，以及解析出的源码和依赖的相对路径与内容。公共构建规则变化且上述输入未变时，递增 `HYPS_TOOLSPEC_BUILD_REVISION`。
-- **构建哈希**（`cache_build_hash`）由本地构建指纹计算。ToolSpec 工具的指纹包含源码哈希、实际编译命令和参数，还可追加本机集成配置。
+- **构建哈希**（`cache_build_hash`）由本地构建指纹计算。ToolSpec 工具的指纹包含源码哈希、实际编译命令和参数。
 - **产物哈希**（`cache_binary_hash`）只计算输出文件内容。`checksums/<名称>.sha256sum` 依次记录构建哈希和产物哈希，两者都匹配才复用缓存。
 
 在仓库根目录可独立计算源码哈希，无需安装编译器。后端按构建顺序显式传入，无后端的工具省略后端参数。
@@ -174,6 +178,6 @@ toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && tools
 - `TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)` 列出相对仓库根目录的许可证和版权声明文件。启用预构建后至少声明一个文件，文件内容参与源码哈希，打包时按原文件名复制到 `licenses/`。
 - Linux 动态链接产物还需声明 `TOOLSPEC_PREBUILT_GLIBC`，例如 `2.38`，以及 `TOOLSPEC_PREBUILT_LIBS` 中除 `libc.so.6` 外允许直接依赖的库名。构建时用 `readelf` 检查 glibc 符号版本上限和直接依赖。声明基线不会改变编译环境，支持旧系统需要用相应的 sysroot 构建并在目标环境测试。当前只打包全部声明后端均可用的组合。
 
-在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`，从 `TOOLSPEC_RESULT_ARCHIVE` 和 `TOOLSPEC_RESULT_BINARY` 取得下载包名和包内文件名。两者由工具目录名、目标平台、所选后端和源码哈希确定，与 feature 指定的本地缓存名、进程别名无关。
+在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`，从 `TOOLSPEC_RESULT_ARCHIVE` 和 `TOOLSPEC_RESULT_BINARY` 取得下载包名和包内文件名。两者由工具目录名、目标平台、所选后端和源码哈希确定。包内保留用于签名的完整文件名，正式安装时使用 `TOOLSPEC_OUTPUT`，进程别名由调用方单独管理。
 
 `prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已有附件不覆盖。标签指向首次创建的位置，每个包内有对应的 `SOURCE.txt` 和 `attestation.json`。发布结束时仅当前 `main` 对应的任务清理本次涉及的工具、平台和变体。每组保留近 60 天内上传的版本、最新 5 个版本和当前版本的并集，只删除 GitHub Actions 上传且符合命名规则的旧附件。

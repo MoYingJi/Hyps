@@ -39,7 +39,6 @@ source "$SCRIPT_DIR/launch/plan.sh"
 #      并在 prepare(早于 90) 阶段编译好自己的 DLL 后调用 dll_injector_add <DLL>
 # 注入顺序: 先配置列表，再按 dll_injector_add 的调用顺序追加
 
-DLL_INJECTOR_TOOL="$PROJECT_ROOT/tools/dll-injector"
 declare -ga DLL_INJECTOR_DLLS=()         # prepare 收尾合并后的最终列表，handler 读取
 declare -ga DLL_INJECTOR_ADDED_DLLS=()   # dll_injector_add 登记的 DLL
 declare -g DLL_INJECTOR_NO_WAIT=0
@@ -122,13 +121,7 @@ feat_dll_inject_finalize() {
 
     launch_plan_register_game_handler dll-injector feat_dll_inject_handler
 
-    check_cache_and_compile "dll-injector" \
-        "$(dll_injector_exe_path)" \
-        dll_injector_all_source \
-        dll_injector_verify_output \
-        dll_injector_compile
-
-    dll_injector_prepare_launch_exe
+    dll_injector_prepare_launch_exe || return 1
 
     DLL_INJECTOR_FINALIZED=1
     log_info dll-injector "启用 DLL 注入，共 ${#DLL_INJECTOR_DLLS[@]} 个 DLL"
@@ -144,7 +137,7 @@ feat_dll_inject_handler() {
     game_exe="$(launch_plan_get_game_exe)"
 
     # argv[0] 是注入器（或其别名）本体的 Unix 路径，由 runner 或脚本模式负责转换
-    [[ -n "$DLL_INJECTOR_LAUNCH_EXE" ]] || dll_injector_prepare_launch_exe
+    [[ -n "$DLL_INJECTOR_LAUNCH_EXE" ]] || dll_injector_prepare_launch_exe || return 1
     local -a argv=("$DLL_INJECTOR_LAUNCH_EXE")
     isy "$DLL_INJECTOR_NO_WAIT" && argv+=(--no-wait)
     local dll
@@ -154,10 +147,6 @@ feat_dll_inject_handler() {
     argv+=(-- "$(wine_unix_path_to_windows "$game_exe")" "${game_args[@]}")
 
     _out=("${argv[@]}")
-}
-
-dll_injector_exe_path() {
-    cache_bin_path "dll-injector.exe"
 }
 
 # 读取自定义进程名，未设置时输出空；配置校验已保证非空时带 .exe 后缀
@@ -171,23 +160,11 @@ dll_injector_exe_name() {
 # 解析并设置 DLL_INJECTOR_LAUNCH_EXE: 有自定义名就放入统一别名目录，否则用本体
 dll_injector_prepare_launch_exe() {
     local name src
+    tool_ensure dll-injector src || return 1
     name="$(dll_injector_exe_name)"
     if [[ -n "$name" ]]; then
-        src="$(dll_injector_exe_path)"
         exe_alias_place "$name" "$src" DLL_INJECTOR_LAUNCH_EXE
     else
-        DLL_INJECTOR_LAUNCH_EXE="$(dll_injector_exe_path)"
+        DLL_INJECTOR_LAUNCH_EXE="$src"
     fi
-}
-
-dll_injector_all_source() {
-    toolspec_runtime_fingerprint "$DLL_INJECTOR_TOOL"
-}
-
-dll_injector_verify_output() {
-    [[ -f "$1" ]]
-}
-
-dll_injector_compile() {
-    toolspec_runtime_build "$DLL_INJECTOR_TOOL" "$1"
 }

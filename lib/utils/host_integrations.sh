@@ -35,7 +35,8 @@ host_integration_with_lock() (
     "$@"
 )
 
-host_integration_write() {
+# host_integration_ensure <路径> <更新后刷新函数或空串> <内容函数> [参数...]
+host_integration_ensure() {
     local path="$1"
     shift
     mkdir_parent "$path" || return 1
@@ -43,9 +44,14 @@ host_integration_write() {
 }
 
 _host_integration_write_locked() (
-    local path="$1" temporary
-    shift
+    local path="$1" refresh="$2" temporary
+    shift 2
     temporary="$(mktemp -- "${path}.XXXXXX")" || return 1
     trap 'rm -f -- "$temporary"' EXIT
-    "$@" > "$temporary" && mv -fT -- "$temporary" "$path"
+    "$@" > "$temporary" || return 1
+    if [[ -f "$path" && ! -L "$path" ]] && cmp -s -- "$temporary" "$path"; then
+        return 0
+    fi
+    mv -fT -- "$temporary" "$path" || return 1
+    [[ -z "$refresh" ]] || "$refresh"
 )

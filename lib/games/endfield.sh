@@ -59,14 +59,10 @@ game_version_remote() {
 
 # 鹰角通用替身父进程工具（详见 tools/gryph-surrogate/gryph-surrogate.c 头部注释）
 
-GRYPH_SURROGATE_TOOL="$PROJECT_ROOT/tools/gryph-surrogate"
+GRYPH_SURROGATE_EXE=""
 declare -ga GRYPH_SURROGATE_ARGS=()  # load_config 写入，endfield_surrogate_handler 读取
 # -g: 本文件在 hyps_main 等函数作用域内被 source，普通 declare 会把数组限制在该作用域，
 # 命令替换等其它上下文将看不到
-
-gryph_surrogate_exe_path() {
-    cache_bin_path gryph-surrogate.exe
-}
 
 endfield_surrogate_launcher_validate_path() {
     local launcher_path="$1"
@@ -163,7 +159,7 @@ feat_endfield_surrogate_load_config() {
     local launcher_path
     local overlay_enabled=0
     local skip_hardlink_target=0
-    local -a surrogate_args=("$(gryph_surrogate_exe_path)")
+    local -a surrogate_args=()
 
     config_is_true overlay.enabled && overlay_enabled=1
 
@@ -263,27 +259,11 @@ endfield_surrogate_handler() {
     local game_exe
     launch_plan_args_get game_args
     game_exe="$(launch_plan_get_game_exe)"
-    _out=("${GRYPH_SURROGATE_ARGS[@]}" "$(wine_unix_path_to_windows "$game_exe")" "${game_args[@]}")
-}
-
-gryph_surrogate_all_source() {
-    toolspec_runtime_fingerprint "$GRYPH_SURROGATE_TOOL"
-}
-
-gryph_surrogate_verify_output() {
-    [ -f "$1" ]
-}
-
-gryph_surrogate_compile() {
-    toolspec_runtime_build "$GRYPH_SURROGATE_TOOL" "$1"
+    _out=("$GRYPH_SURROGATE_EXE" "${GRYPH_SURROGATE_ARGS[@]}" "$(wine_unix_path_to_windows "$game_exe")" "${game_args[@]}")
 }
 
 feat_endfield_surrogate_prepare() {
-    check_cache_and_compile "gryph-surrogate" \
-        "$(gryph_surrogate_exe_path)" \
-        gryph_surrogate_all_source \
-        gryph_surrogate_verify_output \
-        gryph_surrogate_compile
+    tool_ensure gryph-surrogate GRYPH_SURROGATE_EXE
 }
 
 register_hook load_config feat_endfield_surrogate_load_config

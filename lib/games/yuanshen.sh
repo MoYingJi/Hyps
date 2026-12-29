@@ -69,6 +69,7 @@ game_version_remote() {
 # FPS 解锁
 
 GI_FPS_UNLOCK_TOOL="$PROJECT_ROOT/tools/fpsunlock"
+GI_FPS_UNLOCK_BIN=""
 
 gi_fps_unlock_default_fifo() {
     local -n _default_out="$1"
@@ -137,7 +138,8 @@ gi_fps_unlock_prepare() {
     require_commands fpsunlock "原神帧率解锁需要 getcap 检查 cap_sys_ptrace，请安装系统的 capability 工具包" getcap || exit 1
 
     local bin
-    bin="$(cache_bin_path unlocker)"
+    toolspec_load "$GI_FPS_UNLOCK_TOOL" || return 1
+    bin="$(cache_bin_path "$TOOLSPEC_OUTPUT")"
 
     check_cache_and_compile "fpsunlock" \
         "$bin" \
@@ -145,6 +147,7 @@ gi_fps_unlock_prepare() {
         gi_fps_unlock_verify_output \
         gi_fps_unlock_compile
 
+    GI_FPS_UNLOCK_BIN="$bin"
     local sleep
     config_read gi.fps_unlock.sleep sleep
     if [[ "$sleep" != "-" ]]; then
@@ -183,8 +186,7 @@ gi_fps_unlock_find_pid() {
 }
 
 gi_fps_unlock_start() {
-    local bin
-    bin="$(cache_bin_path unlocker)"
+    local bin="$GI_FPS_UNLOCK_BIN"
     local fps interval fifo
 
     config_read gi.fps_unlock.val fps

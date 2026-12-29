@@ -15,7 +15,6 @@ source "$SCRIPT_DIR/utils/host_integrations.sh"
 source "$SCRIPT_DIR/utils/toolspec_build.sh"
 
 GPU_SPOOF_TOOL="$PROJECT_ROOT/tools/gpu-spoof"
-GPU_SPOOF_LIBRARY="libVkLayer_gpuspoof.so"
 GPU_SPOOF_LAYER_NAME="VkLayer_gpuspoof"
 
 config_declare features.gpu_spoof.enabled bool --in game-instance --default false \
@@ -280,18 +279,6 @@ feat_gpu_spoof_load_config() {
 
 register_hook load_config feat_gpu_spoof_load_config
 
-gpu_spoof_all_source() {
-    toolspec_runtime_fingerprint "$GPU_SPOOF_TOOL"
-}
-
-gpu_spoof_verify_output() {
-    [[ -f "$1" ]] && [[ -s "$1" ]]
-}
-
-gpu_spoof_compile() {
-    toolspec_runtime_build "$GPU_SPOOF_TOOL" "$1"
-}
-
 # 清单只能落在 loader 默认扫描的目录，pressure-vessel 会改写 VK_LAYER_PATH、丢掉 VK_ADD_LAYER_PATH
 gpu_spoof_manifest_path() {
     printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d/$GPU_SPOOF_LAYER_NAME.json"
@@ -321,7 +308,9 @@ gpu_spoof_manifest_is_owned() {
     local path="$1"
     require_commands gpu-spoof "校验 Vulkan 层清单需要 jq" jq || return 2
 
-    jq -es --arg name "$GPU_SPOOF_LAYER_NAME" --arg suffix "/bin/$GPU_SPOOF_LIBRARY" '
+    local output
+    output="$(toolspec_load "$GPU_SPOOF_TOOL" && printf '%s' "$TOOLSPEC_OUTPUT")" || return 2
+    jq -es --arg name "$GPU_SPOOF_LAYER_NAME" --arg suffix "/bin/$output" '
         length == 1 and (
             .[0] | type == "object" and (
                 .layer | type == "object" and .name == $name and (
@@ -343,14 +332,12 @@ host_integration_declare gpu_spoof_manifest_path gpu_spoof_manifest_is_owned
 
 feat_gpu_spoof_prepare() {
     local library manifest log_target
-    library="$(cache_bin_path "$GPU_SPOOF_LIBRARY")"
-    check_cache_and_compile "gpu-spoof" "$library" \
-        gpu_spoof_all_source gpu_spoof_verify_output gpu_spoof_compile
+    tool_ensure gpu-spoof library || return 1
 
     manifest="$(gpu_spoof_manifest_path)"
-    host_integration_write "$manifest" gpu_spoof_manifest_content "$library" ||
+    host_integration_ensure "$manifest" "" gpu_spoof_manifest_content "$library" ||
         die 1 gpu-spoof "无法写入层清单：$manifest"
-    log_debug gpu-spoof "写入层清单：$manifest"
+    log_debug gpu-spoof "层清单已就绪：$manifest"
 
     if environment_read GPUSPOOF_LOG log_target && [[ "$log_target" == /* ]]; then
         mkdir_parent "$log_target" || die 1 gpu-spoof "无法创建日志目录：$log_target"

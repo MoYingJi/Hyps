@@ -22,6 +22,7 @@ toolspec_load() {
 
     TOOLSPEC_DIR="$dir"
     path_basename "$dir" TOOLSPEC_NAME
+    TOOLSPEC_OUTPUT="$TOOLSPEC_NAME"
     # shellcheck disable=SC2034 # 默认值, spec 可覆盖
     TOOLSPEC_TOOLCHAIN=host
     # shellcheck disable=SC2034 # 预构建由工具显式启用
@@ -41,7 +42,12 @@ toolspec_load() {
     TOOLSPEC_REQUIRED_HEADERS=()
 
     # shellcheck source=/dev/null
-    source "$dir/toolspec.sh"
+    source "$dir/toolspec.sh" || return 1
+    # 产物直接放在 bin 下，app 是进程别名目录
+    if [[ ! "$TOOLSPEC_OUTPUT" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$ || "$TOOLSPEC_OUTPUT" == app ]]; then
+        echo "[$TOOLSPEC_NAME] 无效的产物名称: $TOOLSPEC_OUTPUT" >&2
+        return 1
+    fi
 }
 
 toolspec_backend_pkg() {

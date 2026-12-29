@@ -60,7 +60,7 @@ register_hook load_config feat_xwin_watch_load_config
 # KWin 只对声明了 org_kde_plasma_window_management 接口的客户端开放该协议
 # 权限通过 .desktop 文件授予
 # Exec 必须精确匹配客户端可执行文件的规范路径 且声明 X-KDE-Wayland-Interfaces
-# 这里按 XWIN_WATCH_BIN 的实际路径生成并安装
+# 按缓存产物的实际路径生成并安装
 feat_xwin_watch_kwin_permission_desktop() {
     local bin="$1"
     echo "[Desktop Entry]"
@@ -77,8 +77,9 @@ xwin_watch_kwin_desktop_path() {
 }
 
 xwin_watch_kwin_desktop_is_owned() {
-    local path="$1"
-    awk '
+    local path="$1" output
+    output="$(toolspec_load "$XWIN_WATCH_TOOL" && printf '%s' "$TOOLSPEC_OUTPUT")" || return 2
+    awk -v suffix="/bin/$output" '
         { sub(/\r$/, "") }
         /^[[:blank:]]*\[/ {
             in_entry = /^[[:blank:]]*\[Desktop Entry\][[:blank:]]*$/
@@ -101,7 +102,8 @@ xwin_watch_kwin_desktop_is_owned() {
         END {
             exit !(entry_count == 1 && !duplicate &&
                 index(fields["Name"], "Hyps") &&
-                fields["Exec"] ~ /^\/.*\/bin\/xwin-watch$/ &&
+                fields["Exec"] ~ /^\// && length(fields["Exec"]) > length(suffix) &&
+                substr(fields["Exec"], length(fields["Exec"]) - length(suffix) + 1) == suffix &&
                 ("X-KDE-Wayland-Interfaces" in fields))
         }
     ' "$path"
@@ -148,9 +150,7 @@ feat_xwin_watch_enabled_backends() {
 
 # 没有任何可用后端时逐个列出原因后退出
 feat_xwin_watch_require_backend() {
-    local -a backends=()
-    mapfile -t backends < <(feat_xwin_watch_enabled_backends)
-    [[ "${#backends[@]}" -gt 0 ]] && return 0
+    (( $# )) && return 0
 
     toolspec_load "$XWIN_WATCH_TOOL"
     local backend cfg pkg hint="请将需要的 features.xwin_watch.<后端> 设为 auto 或 true"
@@ -173,57 +173,20 @@ feat_xwin_watch_require_backend() {
     die 1 xwin-watch "$msg"$'\n'"$hint"
 }
 
-feat_xwin_watch_all_source() {
-    local output="$1"
-    local -a backends=()
-    mapfile -t backends < <(feat_xwin_watch_enabled_backends)
-
-    toolspec_runtime_fingerprint "$XWIN_WATCH_TOOL" "${backends[@]}" || return 1
-    command_exists kwin_wayland && feat_xwin_watch_kwin_permission_desktop "$output" || echo "kwin not found"
-}
-
-feat_xwin_watch_verify_output() {
-    local output="$1" desktop_file
-    [ -f "$output" ] || return 1
-    [ -x "$output" ] || return 1
-    if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
-        desktop_file="$(xwin_watch_kwin_desktop_path)"
-        cmp -s -- <(feat_xwin_watch_kwin_permission_desktop "$output") "$desktop_file" || return 1
-    fi
-}
-feat_xwin_watch_compile() {
-    local output="$1" desktop_file
-
-    feat_xwin_watch_require_backend
-    local -a backends=()
-    mapfile -t backends < <(feat_xwin_watch_enabled_backends)
-    log_debug xwin-watch "启用后端: ${backends[*]}"
-
-    if ! toolspec_runtime_build "$XWIN_WATCH_TOOL" "$output" "${backends[@]}"; then
-        log_error xwin-watch "所选后端（${backends[*]}）需要对应的 X11 或 Wayland 客户端开发头文件和链接库"
-        return 1
-    fi
-    ensure_executable "$output" "xwin-watch"
-
-    if isy "$(feat_xwin_watch_backend_enabled wayland)" && command_exists kwin_wayland; then
-        desktop_file="$(xwin_watch_kwin_desktop_path)"
-        host_integration_write "$desktop_file" feat_xwin_watch_kwin_permission_desktop "$output" || return 1
-        xwin_watch_refresh_desktop_cache
-    fi
-}
-
-
 feat_xwin_watch_prepare() {
-    local bin
-    bin="$(cache_bin_path xwin-watch)"
+    local bin desktop_file
+    local -a backends=()
+    mapfile -t backends < <(feat_xwin_watch_enabled_backends)
+    feat_xwin_watch_require_backend "${backends[@]}"
+    log_debug xwin-watch "启用后端: ${backends[*]}"
+    tool_ensure xwin-watch bin "${backends[@]}" || return 1
+    ensure_executable "$bin" xwin-watch
 
-    feat_xwin_watch_require_backend
-
-    check_cache_and_compile "xwin-watch" \
-        "$bin" \
-        feat_xwin_watch_all_source \
-        feat_xwin_watch_verify_output \
-        feat_xwin_watch_compile
+    if [[ " ${backends[*]} " == *" wayland "* ]] && command_exists kwin_wayland; then
+        desktop_file="$(xwin_watch_kwin_desktop_path)"
+        host_integration_ensure "$desktop_file" xwin_watch_refresh_desktop_cache \
+            feat_xwin_watch_kwin_permission_desktop "$bin" || return 1
+    fi
 
     local window_name xwin_timeout
     config_read features.xwin_watch.window_name window_name

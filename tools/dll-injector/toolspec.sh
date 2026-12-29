@@ -7,5 +7,6 @@
 TOOLSPEC_TOOLCHAIN=mingw
 TOOLSPEC_PREBUILT=true
 TOOLSPEC_LICENSES=(licenses/GPL-3.0-only.txt)
+TOOLSPEC_OUTPUT=dll-injector.exe
 TOOLSPEC_SOURCES=(dll-injector.c)
 TOOLSPEC_CFLAGS=(-municode -mwindows -static)

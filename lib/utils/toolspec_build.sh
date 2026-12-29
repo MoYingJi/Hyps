@@ -9,6 +9,8 @@ source "$SCRIPT_DIR/config/build.sh"
 source "$SCRIPT_DIR/utils/toolspec.sh"
 #shellcheck source=command.sh
 source "$SCRIPT_DIR/utils/command.sh"
+#shellcheck source=cache.sh
+source "$SCRIPT_DIR/utils/cache.sh"
 #shellcheck source=path.sh
 source "$SCRIPT_DIR/utils/path.sh"
 
@@ -47,6 +49,11 @@ toolspec_runtime_build() {
     shift 2
     toolspec_runtime_resolve "$dir" "$@" || return 1
 
+    _toolspec_build_resolved "$output"
+}
+
+_toolspec_build_resolved() {
+    local output="$1"
     local compiler="${TOOLSPEC_RESULT_CC[0]:-}" standard_flag="-std=$TOOLSPEC_C_STANDARD"
     require_commands "$TOOLSPEC_NAME" "未找到编译器 '$compiler'，请检查 compile 相关配置或安装对应工具链" \
         "$compiler" || return 1
@@ -68,4 +75,22 @@ toolspec_runtime_build() {
         "${TOOLSPEC_RESULT_CC[@]}" "${TOOLSPEC_RESULT_CFLAGS[@]}" \
         "${TOOLSPEC_RESULT_SOURCES[@]}" "${TOOLSPEC_RESULT_LIBS[@]}" \
         -o "$output"
+}
+
+_toolspec_verify_output() {
+    [[ -f "$1" && ! -L "$1" && -s "$1" ]]
+}
+
+# tool_ensure <工具目录名> <路径输出变量> [backend...]
+# 指纹与实际构建使用同一次解析的结果，宿主集成由调用方在返回后处理
+tool_ensure() {
+    local -n _tool_result="$2"
+    local _tool_name="$1" _tool_path
+    shift 2
+    [[ "$_tool_name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1
+    toolspec_runtime_resolve "$PROJECT_ROOT/tools/$_tool_name" "$@" || return 1
+    _tool_path="$(cache_bin_path "$TOOLSPEC_OUTPUT")" || return 1
+    check_cache_and_compile "$_tool_name" "$_tool_path" toolspec_fingerprint \
+        _toolspec_verify_output _toolspec_build_resolved || return 1
+    _tool_result="$_tool_path"
 }

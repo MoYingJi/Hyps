@@ -239,6 +239,7 @@ init_check_commands() {
     config_keys overrides explicit compile.tool
     for key in "${overrides[@]}"; do
         config_is_declared "$key" || continue
+        [[ "$key" == *.CC || "$key" == *.CFLAGS ]] || continue
         tool="${key#compile.tool.}"
         tool="${tool%.*}"
         if [[ "$key" == *.CFLAGS ]] && config_is_explicit "compile.tool.$tool.CC"; then continue; fi

@@ -181,7 +181,7 @@ toolspec_load tools/xwin-watch && toolspec_resolve cc flags x11 wayland && tools
 
 在 `toolspec_resolve` 后调用 `toolspec_prebuilt_names`。每个版本只发布一个 `<工具名>-<目标平台>[-<后端>…]-<源码哈希>.tar.gz`，根目录包含 `TOOLSPEC_OUTPUT` 指定的产物、源码链接 `SOURCE.txt` 和 `licenses/`。构建证明由 GitHub 托管，验证时需同时匹配本地推导的归档名和实际摘要。
 
-用 `toolspec_install_prebuilt` 直接安装，`toolspec_ensure_prebuilt` 按验证等级复用缓存，`toolspec_import_prebuilt` 导入本地包。默认对照官方 Release 摘要校验归档，也可用 gh 在线验证构建证明。显式选择 `none` 会跳过验证，未验证的缓存仅在此模式下复用。
+运行时调用 `tool_ensure`，选择规则见[构建设置](CONFIGURATION.md#构建设置)。`lib/tools/prebuilt.sh` 中的 `toolspec_ensure_prebuilt` 可复用缓存，`toolspec_import_prebuilt <本地包> [digest|attestation|none]` 按指定策略处理本地包并替换缓存。两者均不处理宿主集成。
 
 `prebuilt-tools` 是持续追加附件的预发布，不能启用 Release 不可变保护。已发布的同名附件不覆盖。仅当前 `main` 的发布任务清理本次涉及的工具、平台和变体，保留近 60 天、最新 5 版及当前版本，只删除 GitHub Actions 上传的旧附件。
 

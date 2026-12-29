@@ -136,7 +136,23 @@ local pid="$!"
 
 ### 构建设置
 
-构建配置仅限全局。用 `compile.tool.<工具目录名>.CC` 和 `CFLAGS` 分别覆盖单个工具的编译器和参数。未设置的项继续沿用对应工具链的设置，显式空值也算设置。可用 `./hyps config schema --prefix compile.tool` 查看工具名。
+构建配置仅限全局。`compile.tool.<工具目录名>.` 下的 `provider`、`prebuilt.verify`、`CC` 和 `CFLAGS` 可分别覆盖默认设置。用 `./hyps config schema --prefix compile.tool` 查看工具名。
+
+| `compile.provider` | 获取方式 |
+| --- | --- |
+| `auto`（默认） | 优先复用合格缓存。仅在 CC 为 `auto`、CFLAGS 为默认值且编译器探测失败时尝试下载。实际编译失败不回退 |
+| `local` | 仅使用本地构建，禁止下载 |
+| `prebuilt` | 使用预构建，忽略本机 CC 和 CFLAGS。未提供预构建的工具仍本地编译，单独指定这些工具使用预构建会报错 |
+
+目前仅 `dll-injector` 和 `gryph-surrogate` 提供预构建。下载需要 curl、tar 和 sha256sum，验证归档还需要 jq。
+
+| `compile.prebuilt.verify` | 可复用的预构建缓存 | 新下载的归档 |
+| --- | --- | --- |
+| `digest`（默认） | 已验证摘要或构建证明 | 对照 GitHub Release API 校验归档 SHA256 |
+| `attestation` | 仅已验证构建证明 | 用 gh 在线获取并验证官方工作流对整个归档的构建证明 |
+| `none` | 所有预构建缓存 | 跳过来源和归档摘要验证，仅用于自行确认可信的文件 |
+
+验证失败不会自动降级。`none` 也适用于自动下载，建议仅对指定工具启用。切回其他方式后，未验证的缓存将不再复用。
 
 | 工具链配置 | 覆盖来源，从高到低 | 默认值 |
 | --- | --- | --- |
@@ -150,6 +166,10 @@ local pid="$!"
 CC = clang
 CFLAGS = (-O2 -g)
 
+[compile.tool.dll-injector]
+provider = prebuilt
+prebuilt.verify = attestation
+
 [compile.tool.gryph-surrogate]
 CFLAGS = ()  # 清空用户参数，仍使用 MinGW 工具链
 []
@@ -157,7 +177,7 @@ CFLAGS = ()  # 清空用户参数，仍使用 MinGW 工具链
 
 `CC = auto` 在需要编译时依次尝试宿主的 `gcc`、`clang`、`cc` 或 MinGW 的 `x86_64-w64-mingw32-gcc`、`x86_64-w64-mingw32-clang`。选用首个能编译并链接测试程序的候选。显式指定编译器或实际源码编译失败时不切换。
 
-配置和环境变量都支持 `args` 语法，环境变量中的模板按字面传递。编译器可带参数，如 `compile.CC = (ccache gcc)`。格式错误或编译器为空时报错。
+CC 和 CFLAGS 的配置和环境变量都支持 `args` 语法，环境变量中的模板按字面传递。编译器可带参数，如 `compile.CC = (ccache gcc)`。格式错误或编译器为空时报错。
 
 `compile.CFLAGS = ()` 清空默认参数，保留 `toolspec.sh` 的 `TOOLSPEC_CFLAGS`。后者仅放必要参数，如共享库的 `-fPIC -shared`。`TOOLSPEC_C_STANDARD` 默认沿用 `./hyps init --check` 显示的标准。
 

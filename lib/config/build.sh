@@ -15,10 +15,13 @@ source "$SCRIPT_DIR/utils/string.sh"
 source "$SCRIPT_DIR/utils/array.sh"
 
 # 编译器属于机器，不属于游戏: 同一份工具产物被多个游戏共用，按游戏配置会导致同一工具因游戏而异
+config_declare compile.provider enum --in global --choices auto,local,prebuilt --default auto
+config_declare compile.prebuilt.verify enum --in global --choices digest,attestation,none --default digest
+declare -ga BUILD_DEFAULT_CFLAGS=(-O2 -Wall -Wextra)
 config_declare compile.CC args --in global --default 'auto'
-config_declare compile.CFLAGS args --in global --default '(-O2 -Wall -Wextra)'
+config_declare compile.CFLAGS args --in global --default "(${BUILD_DEFAULT_CFLAGS[*]})"
 config_declare compile.mingw.CC args --in global --default 'auto'
-config_declare compile.mingw.CFLAGS args --in global --default '(-O2 -Wall -Wextra)'
+config_declare compile.mingw.CFLAGS args --in global --default "(${BUILD_DEFAULT_CFLAGS[*]})"
 
 # 只按目录名声明，不在加载配置时执行各工具的 ToolSpec
 _build_declare_tools() {
@@ -27,6 +30,8 @@ _build_declare_tools() {
         [[ -f "$spec" ]] || continue
         name="${spec%/*}"
         name="${name##*/}"
+        config_declare "compile.tool.$name.provider" enum --in global --choices auto,local,prebuilt --default '"${compile.provider}"'
+        config_declare "compile.tool.$name.prebuilt.verify" enum --in global --choices digest,attestation,none --default '"${compile.prebuilt.verify}"'
         config_declare "compile.tool.$name.CC" args --in global
         config_declare "compile.tool.$name.CFLAGS" args --in global
     done
